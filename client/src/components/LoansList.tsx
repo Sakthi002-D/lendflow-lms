@@ -125,7 +125,7 @@ export const LoansList: React.FC<LoansListProps> = ({
   onTopUp,
   onOpenClient,
 }) => (
-  <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+  <div className="lf-card">
     {/* Column labels */}
     <div className="hidden items-center gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs font-medium text-slate-500 sm:flex dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400">
       <span className="flex-1">
@@ -141,13 +141,9 @@ export const LoansList: React.FC<LoansListProps> = ({
         const status = statusLine(loan, currency);
         const closed = loan.status !== 'ACTIVE';
         return (
-          <li key={loan.id} className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/50">
+          <li key={loan.id} className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-white/[0.03]">
             <span
-              className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-full text-xs font-semibold ${
-                closed
-                  ? 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                  : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-              }`}
+              className={`lf-avatar ${closed ? 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400' : ''}`}
               aria-hidden
             >
               {initials(loan.client_name || '')}

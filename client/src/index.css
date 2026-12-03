@@ -189,9 +189,9 @@ dialog::backdrop {
 }
 
 .lf-input:focus-visible {
-  outline: 2px solid #003f88;
+  outline: 2px solid #121de9;
   outline-offset: 1px;
-  border-color: #003f88;
+  border-color: #121de9;
 }
 
 @media (pointer: coarse) {
@@ -202,7 +202,7 @@ dialog::backdrop {
 
 .lf-error-msg {
   display: none;
-  color: #003f88;
+  color: #121de9;
   font-size: 0.825rem;
   font-weight: 500;
   margin-block-start: 0.3rem;
@@ -213,7 +213,7 @@ dialog::backdrop {
 
 .lf-input:user-invalid,
 .lf-input.user-invalid-fallback {
-  border-color: #003f88;
+  border-color: #121de9;
   background-color: #fff8e5;
 }
 .dark .lf-input:user-invalid,
@@ -228,7 +228,7 @@ dialog::backdrop {
 }
 
 .lf-input:user-valid {
-  border-color: #003f88;
+  border-color: #121de9;
 }
 
 /* --- Modern Web Guidance: Responsive Sticky + Container-Query Data Tables --- */
@@ -240,7 +240,7 @@ dialog::backdrop {
 }
 
 .table-wrapper:focus-visible {
-  outline: 2px solid #003f88;
+  outline: 2px solid #121de9;
   outline-offset: 2px;
 }
 
@@ -466,7 +466,7 @@ progress.lf-progress--amber {
   --progress-bar-fill: #ffbb00;
 }
 progress.lf-progress--red {
-  --progress-bar-fill: #003f88;
+  --progress-bar-fill: #121de9;
 }
 
 progress.lf-progress::-webkit-progress-bar {
@@ -542,7 +542,7 @@ progress.lf-progress::-moz-progress-bar {
 }
 
 .visually-hidden:focus-visible + .lf-file-trigger {
-  outline: 2px solid #003f88;
+  outline: 2px solid #121de9;
   outline-offset: 2px;
 }
 
@@ -568,7 +568,7 @@ progress.lf-progress::-moz-progress-bar {
   color: #000000 !important;
 }
 
-/* Light mode: yellow text on white is unreadable, so accent text is brand blue (10.2:1). */
+/* Light mode: yellow text on white is unreadable, so accent text is brand blue (8.8:1). */
 :is(
   .text-emerald-400, .text-emerald-500, .text-emerald-600, .text-emerald-700, .text-emerald-800, .text-emerald-900,
   .text-amber-500, .text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900,
@@ -576,7 +576,7 @@ progress.lf-progress::-moz-progress-bar {
   .hover\:text-emerald-600:hover, .hover\:text-emerald-700:hover,
   .group:hover .group-hover\:text-emerald-600
 ):not(.dark *) {
-  color: #003f88;
+  color: #121de9;
 }
 .bg-emerald-600 :is(.text-emerald-600, .text-emerald-700) {
   color: #000000;
@@ -587,14 +587,14 @@ progress.lf-progress::-moz-progress-bar {
   .focus-visible\:ring-emerald-500:focus-visible,
   .peer:focus-visible ~ .peer-focus-visible\:ring-emerald-500
 ):not(.dark *) {
-  --tw-ring-color: #003f88;
+  --tw-ring-color: #121de9;
 }
 .focus\:ring-emerald-500\/20:focus:not(.dark *) {
-  --tw-ring-color: rgb(0 63 136 / 0.25);
+  --tw-ring-color: rgb(18 29 233 / 0.25);
 }
 .focus\:border-emerald-500:focus:not(.dark *),
 .focus\:border-emerald-600:focus:not(.dark *) {
-  border-color: #003f88;
+  border-color: #121de9;
 }
 .dark .lf-input:focus-visible,
 .dark .table-wrapper:focus-visible,
@@ -604,4 +604,82 @@ progress.lf-progress::-moz-progress-bar {
 .dark .lf-input:focus-visible,
 .dark .lf-input:user-valid {
   border-color: #ffbb00;
+}
+
+/* --- Polish: shared presentation classes --- */
+@layer components {
+  /* Card surface: white / near-black with a thin border */
+  .lf-card {
+    @apply rounded-xl border border-slate-200 bg-white dark:border-white/10 dark:bg-slate-900;
+    transition: border-color 180ms ease, transform 180ms ease;
+  }
+  .lf-card:hover,
+  .dark .lf-card:hover {
+    border-color: rgb(255 187 0 / 0.4);
+  }
+
+  /* Small icon chip: yellow icon on a blue / dark tint */
+  .lf-chip {
+    @apply grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#121DE9] text-[#FFBB00] dark:bg-[#121DE9]/40;
+  }
+
+  /* Initials avatar: blue circle, white letters */
+  .lf-avatar {
+    @apply relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#121DE9] text-xs font-semibold text-white;
+  }
+
+  /* Type scale */
+  .lf-page-title {
+    @apply text-lg font-semibold tracking-tight sm:text-2xl;
+  }
+  .lf-stat-value {
+    @apply mt-1 truncate text-2xl font-semibold tabular-nums tracking-tight sm:text-[28px] sm:leading-8;
+  }
+
+  /* Loading placeholder block */
+  .lf-skeleton {
+    @apply rounded-md bg-slate-200 motion-safe:animate-pulse dark:bg-slate-800;
+  }
+}
+
+/* Thin white/10 borders on every dark surface */
+.dark .dark\:border-slate-800 {
+  border-color: rgb(255 255 255 / 0.1);
+}
+
+/* Primary buttons: yellow, a bit rounder, darker on hover */
+:is(button, label).bg-emerald-600 {
+  border-radius: 0.75rem;
+}
+:is(button, label).bg-emerald-600:hover:not(:disabled) {
+  background-color: #e6a800;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  .lf-file-trigger {
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease;
+  }
+  :is(button, label).bg-emerald-600:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  /* Small cards lift on hover */
+  .lf-card-lift:hover {
+    transform: translateY(-2px);
+  }
+
+  /* Quick fade when a tab opens */
+  main > * {
+    animation: lf-fade-in 180ms ease-out;
+  }
+}
+
+@keyframes lf-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }

@@ -1,6 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 
-// YM Automation brand: black #000000, yellow #FFBB00, white #FFFFFF, blue #003F88.
+// YM Automation brand: black #000000, yellow #FFBB00, white #FFFFFF, blue #121DE9.
 // The app's existing accent (emerald, amber, red), info (sky, blue) and neutral (slate) classes
 // are remapped here so no component needs to change.
 const yellow = {
@@ -17,19 +17,19 @@ const yellow = {
   950: '#1F1600',
 };
 
-// Tints and shades of brand blue #003F88
+// Tints and shades of brand blue #121DE9
 const navy = {
-  50: '#E6ECF3',
-  100: '#CCD9E7',
-  200: '#99B2CF',
-  300: '#668CB8',
-  400: '#3365A0',
-  500: '#003F88',
-  600: '#003F88',
-  700: '#00336E',
-  800: '#002855',
-  900: '#001A38',
-  950: '#000D1C',
+  50: '#E7E8FD',
+  100: '#D0D2FB',
+  200: '#A0A5F6',
+  300: '#7177F2',
+  400: '#414AED',
+  500: '#121DE9',
+  600: '#121DE9',
+  700: '#0F19C6',
+  800: '#0C1397',
+  900: '#070C5D',
+  950: '#04062F',
 };
 
 const neutral = {

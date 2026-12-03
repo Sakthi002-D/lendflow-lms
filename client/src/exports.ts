@@ -165,7 +165,7 @@ export async function generatePaymentReceiptPdf(
   doc.rect(44, y, 507, 38, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.setTextColor(0, 63, 136);
+  doc.setTextColor(18, 29, 233);
   const totalLabel =
     tx.tx_type === 'DISBURSEMENT' || tx.tx_type === 'TOP_UP'
       ? 'TOTAL AMOUNT DISBURSED'
@@ -253,7 +253,7 @@ export async function generateClientLedgerPdf(
   doc.setTextColor(82, 82, 82);
   doc.text(`Principal Outstanding: ${pdfMoney(prinOut, sym)}`, 54, 130);
   doc.text(`Unpaid Interest: ${pdfMoney(intUnpaid, sym)}`, 245, 130);
-  doc.setTextColor(0, 63, 136);
+  doc.setTextColor(18, 29, 233);
   doc.text(`Total Receivable: ${pdfMoney(totalOut, sym)}`, 405, 130);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);

@@ -744,6 +744,17 @@ export const App: React.FC = () => {
         <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
           Loading LendFlow Portfolio &amp; Reminders...
         </p>
+        {/* Skeleton preview of the dashboard */}
+        <div aria-hidden className="mt-4 w-full max-w-3xl space-y-4 px-4">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="lf-skeleton h-24 rounded-xl" />
+            ))}
+          </div>
+          <div className="lf-skeleton h-12 rounded-xl" />
+          <div className="lf-skeleton h-12 rounded-xl" />
+          <div className="lf-skeleton h-12 rounded-xl" />
+        </div>
       </div>
     );
   }
@@ -854,7 +865,7 @@ export const App: React.FC = () => {
     <div className="min-h-dvh flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
       <aside className={`relative hidden lg:flex lg:flex-col shrink-0 dark border-r border-slate-800 bg-black text-white sticky top-0 h-dvh transition-[width] duration-200 ${sidebarCollapsed ? 'w-[76px]' : 'lg:w-68 xl:w-72'}`}>
-        <div className={`p-4 border-b border-slate-200 dark:border-slate-800 flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'}`}>
+        <div className={`p-4 border-b border-white/10 flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'}`}>
           <div className="w-10 h-10 rounded-xl bg-black text-[#FFBB00] ring-2 ring-inset ring-[#FFBB00] flex items-center justify-center font-bold text-lg">
             {currency}
           </div>
@@ -914,7 +925,7 @@ export const App: React.FC = () => {
           </button>
         </div>
 
-        <nav aria-label="Main navigation" className="flex-1 px-3 py-2 space-y-1 overflow-y-auto">
+        <nav aria-label="Main navigation" className="flex-1 mx-3 pt-3 pb-2 space-y-1 overflow-y-auto border-t border-white/10">
           {navItems.map((item) => {
             const active = navActive === item.id;
             return (
@@ -925,8 +936,8 @@ export const App: React.FC = () => {
                 title={sidebarCollapsed ? item.label : undefined}
                 className={`relative w-full flex items-center ${sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-xl text-sm font-medium transition-colors ${
                   active
-                    ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 font-semibold'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                    ? 'bg-[#121DE9]/40 text-white font-semibold before:absolute before:left-0 before:inset-y-2 before:w-[3px] before:rounded-r before:bg-[#FFBB00]'
+                    : 'text-slate-400 hover:bg-white/5 hover:text-white'
                 }`}
               >
                 <span className={`flex items-center ${sidebarCollapsed ? '' : 'gap-3'}`}>
@@ -981,7 +992,7 @@ export const App: React.FC = () => {
               {currency}
             </div>
             <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-bold truncate">
+              <h1 className="lf-page-title truncate">
                 {selectedClientId && activeTab === 'clients'
                   ? clientLedgerData?.client.full_name || 'Client Ledger'
                   : loanModalOpen
@@ -1884,14 +1895,14 @@ export const App: React.FC = () => {
                   { label: 'Payments due', value: data.clients.filter((c) => c.has_overdue).length.toLocaleString(), icon: Clock, alert: data.clients.some((c) => c.has_overdue) },
                   { label: 'Total outstanding', value: formatMoney(data.clients.reduce((sum, c) => sum + c.total_outstanding, 0), currency), icon: Wallet, alert: false },
                 ].map((item) => (
-                  <div key={item.label} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700">
+                  <div key={item.label} className="lf-card lf-card-lift min-w-0 p-5">
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-xs text-slate-500 dark:text-slate-400">{item.label}</span>
-                      <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
+                      <span aria-hidden className="lf-chip">
                         <item.icon className="h-4 w-4" />
                       </span>
                     </div>
-                    <div className={`mt-1 truncate text-xl font-semibold tabular-nums tracking-tight sm:text-2xl ${item.alert ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>
+                    <div className={`lf-stat-value ${item.alert ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>
                       {item.value}
                     </div>
                   </div>
@@ -1964,7 +1975,7 @@ export const App: React.FC = () => {
               ) : filteredClients.length === 0 ? (
                 <EmptyState title="No clients match your search" hint="Try a different name or filter." />
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                <div className="lf-card overflow-x-auto">
                   <table className="w-full text-sm">
                     <caption className="sr-only">Client outstanding balances</caption>
                     <thead className="border-b border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-800/40">
@@ -1980,14 +1991,18 @@ export const App: React.FC = () => {
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {filteredClients.map((c) => (
-                        <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                        <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-white/[0.03]">
                           <td className="min-w-[18rem] px-4 py-3">
                             <div className="flex items-center gap-3">
-                              <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-emerald-50 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                              <span className="lf-avatar">
                                 {c.full_name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] || '').join('').toUpperCase() || 'CL'}
-                                {c.has_overdue && (
-                                  <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-white dark:ring-slate-900" />
-                                )}
+                                {/* Status dot: overdue / active / settled */}
+                                <span
+                                  aria-hidden
+                                  className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-900 ${
+                                    c.has_overdue ? 'bg-red-500' : c.active_loans_count > 0 ? 'bg-slate-950 dark:bg-white' : 'bg-slate-300 dark:bg-slate-600'
+                                  }`}
+                                />
                               </span>
                               <div className="min-w-0 space-y-0.5">
                                 <div className="flex items-center gap-2">
@@ -2147,7 +2162,12 @@ export const App: React.FC = () => {
               </div>
 
               {ledgerLoading || !clientLedgerData ? (
-                <div className="p-8 text-center text-sm text-slate-500">Loading client ledger...</div>
+                <div className="lf-card space-y-3 p-5">
+                  <div aria-hidden className="lf-skeleton h-6 w-1/3" />
+                  <div aria-hidden className="lf-skeleton h-4 w-2/3" />
+                  <div aria-hidden className="lf-skeleton h-24" />
+                  <p className="text-center text-sm text-slate-500">Loading client ledger...</p>
+                </div>
               ) : (
                 <>
                   {/* Client Profile & Aggregate Balances Banner */}
@@ -2436,17 +2456,17 @@ export const App: React.FC = () => {
                   { label: 'Overdue / due today', value: (kpis.overdue_count + kpis.due_today_count).toLocaleString(), hint: `${kpis.overdue_count} overdue · ${kpis.due_today_count} today`, icon: Clock, alert: kpis.overdue_count + kpis.due_today_count > 0 },
                   { label: 'Interest this month', value: formatMoney(kpis.monthly_expected_interest_run_rate, currency), hint: 'Expected from active loans', icon: TrendingUp, alert: false },
                 ].map((item) => (
-                  <div key={item.label} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700">
+                  <div key={item.label} className="lf-card lf-card-lift min-w-0 p-5">
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-xs text-slate-500 dark:text-slate-400">{item.label}</span>
-                      <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
+                      <span aria-hidden className="lf-chip">
                         <item.icon className="h-4 w-4" />
                       </span>
                     </div>
-                    <div className={`mt-1 truncate text-xl font-semibold tabular-nums tracking-tight sm:text-2xl ${item.alert ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>
+                    <div className={`lf-stat-value ${item.alert ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'}`}>
                       {item.value}
                     </div>
-                    <div className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{item.hint}</div>
+                    <div className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">{item.hint}</div>
                   </div>
                 ))}
               </div>

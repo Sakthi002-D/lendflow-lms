@@ -29,7 +29,7 @@ interface HomeProps {
   onOpenEligibility?: () => void;
 }
 
-const card = 'rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900';
+const card = 'lf-card';
 const muted = 'text-xs text-slate-500 dark:text-slate-400';
 const sectionTitle = 'text-sm font-semibold text-slate-900 dark:text-white';
 // Visible keyboard focus on every interactive element
@@ -37,7 +37,9 @@ const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-slate-900';
 const link = `inline-flex items-center gap-0.5 rounded text-xs font-medium text-emerald-700 hover:underline dark:text-emerald-400 ${focusRing}`;
 const primaryBtn = `inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 ${focusRing}`;
-const rowHover = 'hover:bg-slate-50 dark:hover:bg-slate-800/50';
+const rowHover = 'hover:bg-slate-50 dark:hover:bg-white/[0.03]';
+const initialsOf = (name: string) =>
+  name.trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase();
 
 function Stat({
   label,
@@ -54,29 +56,18 @@ function Stat({
 }) {
   return (
     <div
-      className={`min-w-0 rounded-xl border p-4 motion-safe:transition-colors ${
-        featured
-          ? 'dark border-black bg-black dark:border-emerald-900 dark:bg-gradient-to-br dark:from-emerald-950/50 dark:to-slate-900'
-          : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
+      className={`lf-card lf-card-lift min-w-0 p-5 ${
+        featured ? 'dark border-white/10 bg-gradient-to-br from-[#121DE9] to-black' : ''
       }`}
     >
       <div className="flex items-start justify-between gap-2">
-        <span className={featured ? 'text-xs font-medium text-emerald-800 dark:text-emerald-300' : muted}>{label}</span>
-        <span
-          aria-hidden
-          className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${
-            featured
-              ? 'bg-emerald-600 text-white'
-              : 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400'
-          }`}
-        >
+        <span className={featured ? 'text-xs text-white/70' : muted}>{label}</span>
+        <span aria-hidden className={featured ? 'lf-chip bg-[#FFBB00] text-black dark:bg-[#FFBB00]' : 'lf-chip'}>
           <Icon className="h-4 w-4" />
         </span>
       </div>
-      <div className="mt-1 truncate text-xl font-semibold tabular-nums tracking-tight text-slate-900 sm:text-2xl dark:text-white">
-        {value}
-      </div>
-      <div className={`mt-1 truncate ${muted}`} title={hint}>
+      <div className="lf-stat-value text-slate-900 dark:text-white">{value}</div>
+      <div className={`mt-1 truncate ${featured ? 'text-xs text-white/70' : muted}`} title={hint}>
         {hint}
       </div>
     </div>
@@ -105,11 +96,18 @@ function DueRow({
       : rem.category === 'MATURITY'
       ? 'Matures ' + formatPlainDate(rem.due_date)
       : `Due in ${rem.days_until_due} days`;
-  const dot = overdue ? 'bg-red-500' : rem.category === 'DUE_TODAY' ? 'border-2 border-amber-500' : 'bg-slate-300 dark:bg-slate-600';
+  const dot = overdue
+    ? 'bg-red-500'
+    : rem.category === 'DUE_TODAY'
+    ? 'border-2 border-amber-500 bg-white dark:bg-slate-900'
+    : 'bg-slate-300 dark:bg-slate-600';
 
   return (
     <li className={`flex items-center gap-3 px-4 py-3 ${rowHover}`}>
-      <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
+      <span aria-hidden className="lf-avatar">
+        {initialsOf(rem.client_name)}
+        <span className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-900 ${dot}`} />
+      </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium text-slate-900 dark:text-white">{rem.client_name}</div>
         <div className={`truncate text-xs ${overdue ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'}`}>
@@ -153,12 +151,7 @@ function ClientRow({
   currency: string;
   onOpen: (clientId: number) => void;
 }) {
-  const initials = client.full_name
-    .split(' ')
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  const initials = initialsOf(client.full_name);
 
   return (
     <li>
@@ -167,7 +160,7 @@ function ClientRow({
         onClick={() => onOpen(client.id)}
         className={`flex w-full items-center gap-3 px-4 py-3 text-left ${rowHover} ${focusRing} focus-visible:ring-inset`}
       >
-        <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-emerald-50 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+        <span className="lf-avatar">
           {initials}
           {client.has_overdue && (
             <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-white dark:ring-slate-900">
@@ -255,7 +248,7 @@ export const Home: React.FC<HomeProps> = ({
     <div className="w-full space-y-6">
       <div className="flex items-end justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="truncate text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
+          <h2 className="truncate text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
             {greeting}
             {firstName ? `, ${firstName}` : ''}
           </h2>
@@ -329,7 +322,7 @@ export const Home: React.FC<HomeProps> = ({
           <div className={`${card} overflow-hidden`}>
             {urgent.length === 0 ? (
               <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
-                <span className="grid h-10 w-10 place-items-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
+                <span className="lf-chip h-10 w-10 rounded-full">
                   <CheckCircle2 className="h-5 w-5" aria-hidden />
                 </span>
                 <p className="text-sm font-medium text-slate-900 dark:text-white">All clear for today</p>
@@ -395,7 +388,7 @@ export const Home: React.FC<HomeProps> = ({
           <div className={`${card} overflow-hidden`}>
             {topClients.length === 0 ? (
               <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
-                <span className="grid h-10 w-10 place-items-center rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                <span className="lf-chip h-10 w-10 rounded-full">
                   <Users className="h-5 w-5" aria-hidden />
                 </span>
                 <p className={muted}>No outstanding balances.</p>
@@ -420,11 +413,11 @@ export const Home: React.FC<HomeProps> = ({
           <button
             type="button"
             onClick={onOpenEligibility}
-            className={`${card} group flex w-full items-center gap-3 p-4 text-left hover:border-emerald-300 motion-safe:transition-colors dark:hover:border-emerald-800 ${focusRing}`}
+            className={`${card} lf-card-lift group flex w-full items-center gap-3 p-5 text-left ${focusRing}`}
           >
             <span
               aria-hidden
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400"
+              className="lf-chip h-9 w-9"
             >
               <ShieldCheck className="h-4 w-4" />
             </span>

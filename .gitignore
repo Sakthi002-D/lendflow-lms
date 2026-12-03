@@ -1,0 +1,13 @@
+node_modules/
+dist/
+server/data/
+.DS_Store
+*.log
+.env
+client/android/.gradle/
+client/android/app/build/
+client/android/build/
+client/android/local.properties
+*.zip
+
+*.tsbuildinfo

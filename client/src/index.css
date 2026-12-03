@@ -1,0 +1,607 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+  :root.dark {
+    color-scheme: dark;
+  }
+
+  html {
+    font-size: 16px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-block-size: 100dvh;
+  }
+}
+
+/* --- Modern Web Guidance: Native <dialog> scroll containment --- */
+dialog:modal {
+  overscroll-behavior: contain;
+  max-block-size: min(90dvh, 840px);
+  max-inline-size: min(94vw, 640px);
+  inline-size: 100%;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 1rem;
+  background: transparent;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(0 0 0 / 0.6);
+  backdrop-filter: blur(3px);
+}
+
+/* --- Modern Web Guidance: Form controls & :user-invalid feedback --- */
+.lf-field {
+  margin-block-end: 1rem;
+}
+
+.lf-label {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-block-end: 0.3rem;
+}
+
+.lf-hint {
+  display: block;
+  font-size: 0.8rem;
+  color: #737373;
+  margin-block-end: 0.3rem;
+}
+
+/* Smoothly reveal content in native disclosure cards where intrinsic-size
+   interpolation is supported, while retaining the native details behavior. */
+@supports (interpolate-size: allow-keywords) {
+  :root {
+    interpolate-size: allow-keywords;
+  }
+
+  details > .lf-accordion-panel {
+    display: block;
+    height: 0;
+    overflow: clip;
+    opacity: 0;
+    transition: height 260ms ease, opacity 180ms ease;
+  }
+
+  details[open] > .lf-accordion-panel {
+    height: auto;
+    opacity: 1;
+  }
+}
+.dark .lf-hint {
+  color: #a3a3a3;
+}
+
+/* Compact, minimalist client directory table (scoped to the Clients page). */
+.clients-minimal-table {
+  min-width: 900px;
+  table-layout: fixed;
+  font-size: 0.82rem;
+}
+
+.table-wrapper .clients-minimal-table thead th {
+  padding: 0.7rem 0.8rem;
+  font-size: 0.67rem;
+  letter-spacing: 0.045em;
+}
+
+.table-wrapper .clients-minimal-table thead th:nth-child(1) { width: 24%; }
+.table-wrapper .clients-minimal-table thead th:nth-child(2) { width: 10%; }
+.table-wrapper .clients-minimal-table thead th:nth-child(3) { width: 16%; }
+.table-wrapper .clients-minimal-table thead th:nth-child(4) { width: 12%; }
+.table-wrapper .clients-minimal-table thead th:nth-child(5) { width: 14%; }
+.table-wrapper .clients-minimal-table thead th:nth-child(6) { width: 11%; }
+.table-wrapper .clients-minimal-table thead th:nth-child(7) { width: 13%; }
+
+.table-wrapper .clients-minimal-table tbody th,
+.table-wrapper .clients-minimal-table tbody td {
+  padding: 0.7rem 0.8rem;
+}
+
+.table-wrapper .clients-minimal-table tbody tr:hover th,
+.table-wrapper .clients-minimal-table tbody tr:hover td {
+  background-color: #fafafa;
+}
+
+.dark .table-wrapper .clients-minimal-table tbody tr:hover th,
+.dark .table-wrapper .clients-minimal-table tbody tr:hover td {
+  background-color: #1a1a1a;
+}
+
+@container (width < 640px) {
+  .table-wrapper .clients-minimal-table {
+    min-width: 0;
+    table-layout: auto;
+  }
+
+  .table-wrapper .clients-minimal-table tbody th,
+  .table-wrapper .clients-minimal-table tbody td {
+    padding: 0.6rem 0.85rem;
+  }
+}
+
+.table-wrapper .client-ledger-table {
+  width: 100%;
+  min-width: 100%;
+  table-layout: fixed;
+  font-size: 0.84rem;
+}
+
+.table-wrapper .client-ledger-table thead th {
+  padding: 0.75rem 0.85rem;
+  font-size: 0.68rem;
+}
+
+.table-wrapper .client-ledger-table thead th:nth-child(1) { width: 10%; }
+.table-wrapper .client-ledger-table thead th:nth-child(2) { width: 9%; }
+.table-wrapper .client-ledger-table thead th:nth-child(3) { width: 43%; }
+.table-wrapper .client-ledger-table thead th:nth-child(4) { width: 12%; }
+.table-wrapper .client-ledger-table thead th:nth-child(5) { width: 12%; }
+.table-wrapper .client-ledger-table thead th:nth-child(6) { width: 14%; }
+
+.table-wrapper .client-ledger-table tbody th,
+.table-wrapper .client-ledger-table tbody td {
+  padding: 0.8rem 0.85rem;
+}
+
+.table-wrapper .client-ledger-table tbody td:nth-child(3) {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+@container (width < 640px) {
+  .table-wrapper .client-ledger-table {
+    width: 100%;
+    min-width: 0;
+    table-layout: auto;
+  }
+}
+
+.lf-input {
+  width: 100%;
+  font-size: 1rem;
+  line-height: 1.4;
+  min-height: 48px;
+  padding: 0.625rem 0.85rem;
+  border-radius: 0.65rem;
+  border: 1.5px solid #d4d4d4;
+  background-color: #ffffff;
+  color: #000000;
+  box-sizing: border-box;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.dark .lf-input {
+  border-color: #404040;
+  background-color: #111111;
+  color: #fafafa;
+}
+
+.lf-input:focus-visible {
+  outline: 3px solid #003f88;
+  outline-offset: 1px;
+  border-color: #003f88;
+}
+
+@media (pointer: coarse) {
+  .lf-input {
+    min-height: 52px;
+  }
+}
+
+.lf-error-msg {
+  display: none;
+  color: #003f88;
+  font-size: 0.825rem;
+  font-weight: 500;
+  margin-block-start: 0.3rem;
+}
+.dark .lf-error-msg {
+  color: #ffc61f;
+}
+
+.lf-input:user-invalid,
+.lf-input.user-invalid-fallback {
+  border-color: #003f88;
+  background-color: #fff8e5;
+}
+.dark .lf-input:user-invalid,
+.dark .lf-input.user-invalid-fallback {
+  border-color: #ffc61f;
+  background-color: rgba(255, 187, 0, 0.08);
+}
+
+.lf-input:user-invalid + .lf-error-msg,
+.lf-input.user-invalid-fallback + .lf-error-msg {
+  display: block;
+}
+
+.lf-input:user-valid {
+  border-color: #003f88;
+}
+
+/* --- Modern Web Guidance: Responsive Sticky + Container-Query Data Tables --- */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+  border-radius: 0.875rem;
+}
+
+.table-wrapper:focus-visible {
+  outline: 3px solid #003f88;
+  outline-offset: 2px;
+}
+
+.lf-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.9rem;
+}
+
+.lf-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+.lf-table thead th {
+  background-color: #fafafa;
+  color: #525252;
+  font-weight: 600;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.8rem 1rem;
+  text-align: start;
+  border-block-end: 1px solid #e5e5e5;
+  white-space: nowrap;
+}
+
+.dark .lf-table thead th {
+  background-color: #111111;
+  color: #a3a3a3;
+  border-block-end-color: #262626;
+}
+
+.lf-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background-color: #ffffff;
+  font-weight: 600;
+  text-align: start;
+  padding: 0.875rem 1rem;
+  border-block-end: 1px solid #f2f2f2;
+}
+
+.dark .lf-table tbody th {
+  background-color: #111111;
+  border-block-end-color: #262626;
+}
+
+.lf-table tbody td {
+  padding: 0.875rem 1rem;
+  border-block-end: 1px solid #f2f2f2;
+  vertical-align: middle;
+}
+
+.dark .lf-table tbody td {
+  border-block-end-color: #262626;
+}
+
+.lf-table tbody tr:hover th,
+.lf-table tbody tr:hover td {
+  background-color: #fff8e5;
+}
+.dark .lf-table tbody tr:hover th,
+.dark .lf-table tbody tr:hover td {
+  background-color: #ffbb0014;
+}
+
+@container (width < 640px) {
+  .lf-table,
+  .lf-table thead,
+  .lf-table tbody,
+  .lf-table tr,
+  .lf-table th,
+  .lf-table td {
+    display: block;
+  }
+
+  .lf-table thead {
+    display: none;
+  }
+
+  .lf-table tbody tr {
+    margin-block-end: 0.875rem;
+    border: 1px solid #e5e5e5;
+    border-radius: 0.875rem;
+    overflow: hidden;
+    background-color: #ffffff;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  }
+
+  .dark .lf-table tbody tr {
+    border-color: #262626;
+    background-color: #111111;
+  }
+
+  .lf-table tbody th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    background-color: #fafafa;
+    border-block-end: 1px solid #e5e5e5;
+    padding: 0.75rem 1rem;
+  }
+
+  .dark .lf-table tbody th {
+    background-color: #262626;
+    border-block-end-color: #404040;
+  }
+
+  .lf-table tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.625rem 1rem;
+    text-align: end;
+  }
+
+  .lf-table tbody td:last-child {
+    border-block-end: 0;
+  }
+
+  .lf-table tbody td:nth-child(2)::before {
+    content: var(--label-2, "") ": ";
+    font-weight: 600;
+    font-size: 0.78rem;
+    color: #737373;
+    text-align: start;
+  }
+  .lf-table tbody td:nth-child(3)::before {
+    content: var(--label-3, "") ": ";
+    font-weight: 600;
+    font-size: 0.78rem;
+    color: #737373;
+    text-align: start;
+  }
+  .lf-table tbody td:nth-child(4)::before {
+    content: var(--label-4, "") ": ";
+    font-weight: 600;
+    font-size: 0.78rem;
+    color: #737373;
+    text-align: start;
+  }
+  .lf-table tbody td:nth-child(5)::before {
+    content: var(--label-5, "") ": ";
+    font-weight: 600;
+    font-size: 0.78rem;
+    color: #737373;
+    text-align: start;
+  }
+  .lf-table tbody td:nth-child(6)::before {
+    content: var(--label-6, "") ": ";
+    font-weight: 600;
+    font-size: 0.78rem;
+    color: #737373;
+    text-align: start;
+  }
+  .lf-table tbody td:nth-child(7)::before {
+    content: var(--label-7, "") ": ";
+    font-weight: 600;
+    font-size: 0.78rem;
+    color: #737373;
+    text-align: start;
+  }
+  .lf-table tbody td:nth-child(8)::before {
+    content: var(--label-8, "") ": ";
+    font-weight: 600;
+    font-size: 0.78rem;
+    color: #737373;
+    text-align: start;
+  }
+}
+
+/* --- Modern Web Guidance: Native <progress> Bar Styling --- */
+progress.lf-progress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  display: block;
+  inline-size: 100%;
+  block-size: 0.65rem;
+  --progress-bar-radius: 1e5px;
+  border-radius: var(--progress-bar-radius);
+  background: var(--progress-bar-track, #e5e5e5);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.1);
+  container-type: inline-size;
+  --progress-bar-indeterminate-size: 30%;
+  --progress-bar-indeterminate-animation-duration: 1.5s;
+}
+
+.dark progress.lf-progress {
+  --progress-bar-track: #262626;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.lf-progress {
+    --progress-bar-indeterminate-animation-duration: 10s;
+  }
+}
+
+progress.lf-progress:dir(rtl) {
+  --progress-bar-indeterminate-animation: progress-bar-indeterminate
+    var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+}
+
+progress.lf-progress:indeterminate {
+  --progress-bar-animation: var(
+    --progress-bar-indeterminate-animation,
+    progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear
+  );
+}
+
+progress.lf-progress--emerald {
+  --progress-bar-fill: #ffbb00;
+}
+progress.lf-progress--sky {
+  --progress-bar-fill: #525252;
+}
+progress.lf-progress--amber {
+  --progress-bar-fill: #ffbb00;
+}
+progress.lf-progress--red {
+  --progress-bar-fill: #003f88;
+}
+
+progress.lf-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.lf-progress::-webkit-progress-value {
+  background: var(--progress-bar-fill, #ffbb00);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.3s;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+
+progress.lf-progress::-moz-progress-bar {
+  background: var(--progress-bar-fill, #ffbb00);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.3s;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+
+@keyframes progress-bar-indeterminate {
+  from,
+  to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
+}
+
+/* --- Modern Web Guidance: Persistent Popover Toast Notifications --- */
+.lf-toast[popover] {
+  margin: 0;
+  inset: auto 1rem 5.25rem auto;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  max-inline-size: min(92vw, 380px);
+  transition: opacity 200ms ease, transform 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete;
+}
+
+@media (min-width: 1024px) {
+  .lf-toast[popover] {
+    inset: auto 1.5rem 1.5rem auto;
+  }
+}
+
+.lf-toast[popover]:is(:popover-open, .\:popover-open) {
+  display: block;
+}
+
+/* Fluid KPI typography */
+.kpi-value {
+  font-size: clamp(1.35rem, 1rem + 1.1vw, 1.9rem);
+  line-height: 1.15;
+}
+
+/* Canonical .visually-hidden from modern-web-guidance forms (preserves accessibility tree & keyboard focus) */
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.visually-hidden:focus-visible + .lf-file-trigger {
+  outline: 3px solid #003f88;
+  outline-offset: 2px;
+}
+
+/* Safe area bottom padding for Android gesture bar */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* --- Brand fixes (YM Automation: black, yellow #FFBB00, white) --- */
+
+/* White text on yellow is only 1.7:1, so text on solid yellow is black (12.4:1). */
+.bg-emerald-500,
+.bg-emerald-600,
+.bg-emerald-700,
+.bg-amber-500,
+.bg-amber-600,
+.bg-red-500,
+.bg-red-600,
+.hover\:bg-red-700:hover,
+.bg-emerald-500 .text-white,
+.bg-emerald-600 .text-white,
+.bg-emerald-700 .text-white {
+  color: #000000 !important;
+}
+
+/* Light mode: yellow text on white is unreadable, so accent text is brand blue (10.2:1). */
+:is(
+  .text-emerald-400, .text-emerald-500, .text-emerald-600, .text-emerald-700, .text-emerald-800, .text-emerald-900,
+  .text-amber-500, .text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900,
+  .text-red-400, .text-red-500, .text-red-600, .text-red-700, .text-red-800, .text-red-900, .hover\:text-red-600:hover,
+  .hover\:text-emerald-600:hover, .hover\:text-emerald-700:hover,
+  .group:hover .group-hover\:text-emerald-600
+):not(.dark *) {
+  color: #003f88;
+}
+.bg-emerald-600 :is(.text-emerald-600, .text-emerald-700) {
+  color: #000000;
+}
+
+/* Focus: blue on white, yellow on black. */
+:is(
+  .focus-visible\:ring-emerald-500:focus-visible,
+  .peer:focus-visible ~ .peer-focus-visible\:ring-emerald-500
+):not(.dark *) {
+  --tw-ring-color: #003f88;
+}
+.focus\:ring-emerald-500\/20:focus:not(.dark *) {
+  --tw-ring-color: rgb(0 63 136 / 0.25);
+}
+.focus\:border-emerald-500:focus:not(.dark *),
+.focus\:border-emerald-600:focus:not(.dark *) {
+  border-color: #003f88;
+}
+.dark .lf-input:focus-visible,
+.dark .table-wrapper:focus-visible,
+.dark .visually-hidden:focus-visible + .lf-file-trigger {
+  outline-color: #ffbb00;
+}
+.dark .lf-input:focus-visible,
+.dark .lf-input:user-valid {
+  border-color: #ffbb00;
+}

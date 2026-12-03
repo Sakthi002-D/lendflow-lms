@@ -1,0 +1,18 @@
+{
+  "name": "lendflow-lms",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LendFlow — Personal & Micro-Lending Loan Management Software (Web App + Android App)",
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c cyan,emerald \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "dev:server": "npm run dev --prefix server",
+    "dev:client": "npm run dev --prefix client",
+    "build": "npm run build --prefix server && npm run build --prefix client",
+    "start": "npm run start --prefix server",
+    "android:sync": "npm run build --prefix client && npx --prefix client cap sync android",
+    "android:open": "npx --prefix client cap open android"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.1"
+  }
+}

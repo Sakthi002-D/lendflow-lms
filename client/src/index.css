@@ -37,7 +37,7 @@ dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
   background: rgb(0 0 0 / 0.6);
-  backdrop-filter: blur(3px);
+  backdrop-filter: blur(2px);
 }
 
 /* --- Modern Web Guidance: Form controls & :user-invalid feedback --- */
@@ -47,8 +47,8 @@ dialog::backdrop {
 
 .lf-label {
   display: block;
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: 0.8125rem;
+  font-weight: 500;
   margin-block-end: 0.3rem;
 }
 
@@ -172,10 +172,10 @@ dialog::backdrop {
   width: 100%;
   font-size: 1rem;
   line-height: 1.4;
-  min-height: 48px;
+  min-height: 44px;
   padding: 0.625rem 0.85rem;
-  border-radius: 0.65rem;
-  border: 1.5px solid #d4d4d4;
+  border-radius: 0.5rem;
+  border: 1px solid #d4d4d4;
   background-color: #ffffff;
   color: #000000;
   box-sizing: border-box;
@@ -189,14 +189,14 @@ dialog::backdrop {
 }
 
 .lf-input:focus-visible {
-  outline: 3px solid #003f88;
+  outline: 2px solid #003f88;
   outline-offset: 1px;
   border-color: #003f88;
 }
 
 @media (pointer: coarse) {
   .lf-input {
-    min-height: 52px;
+    min-height: 48px;
   }
 }
 
@@ -240,7 +240,7 @@ dialog::backdrop {
 }
 
 .table-wrapper:focus-visible {
-  outline: 3px solid #003f88;
+  outline: 2px solid #003f88;
   outline-offset: 2px;
 }
 
@@ -260,10 +260,10 @@ dialog::backdrop {
 .lf-table thead th {
   background-color: #fafafa;
   color: #525252;
-  font-weight: 600;
+  font-weight: 500;
   font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  text-transform: none;
+  letter-spacing: 0;
   padding: 0.8rem 1rem;
   text-align: start;
   border-block-end: 1px solid #e5e5e5;
@@ -542,7 +542,7 @@ progress.lf-progress::-moz-progress-bar {
 }
 
 .visually-hidden:focus-visible + .lf-file-trigger {
-  outline: 3px solid #003f88;
+  outline: 2px solid #003f88;
   outline-offset: 2px;
 }
 

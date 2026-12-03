@@ -59,6 +59,21 @@ export default {
         sky: navy,
         blue: navy,
       },
+      // Minimal look for every screen: no heavy bold, soft shadows, same corners
+      fontWeight: {
+        bold: '600',
+        extrabold: '600',
+      },
+      boxShadow: {
+        md: '0 1px 3px rgb(0 0 0 / 0.06)',
+        lg: '0 4px 12px rgb(0 0 0 / 0.08)',
+        xl: '0 8px 24px rgb(0 0 0 / 0.10)',
+        '2xl': '0 12px 32px rgb(0 0 0 / 0.12)',
+      },
+      borderRadius: {
+        '2xl': '0.75rem',
+        '3xl': '0.75rem',
+      },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
         mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],

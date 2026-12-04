@@ -936,7 +936,7 @@ export const App: React.FC = () => {
                 title={sidebarCollapsed ? item.label : undefined}
                 className={`relative w-full flex items-center ${sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'} py-2.5 rounded-xl text-sm font-medium transition-colors ${
                   active
-                    ? 'bg-[#121DE9]/40 text-white font-semibold before:absolute before:left-0 before:inset-y-2 before:w-[3px] before:rounded-r before:bg-[#FFBB00]'
+                    ? 'bg-[#003F88] text-white font-semibold before:absolute before:left-0 before:inset-y-2 before:w-[3px] before:rounded-r before:bg-[#FFBB00]'
                     : 'text-slate-400 hover:bg-white/5 hover:text-white'
                 }`}
               >

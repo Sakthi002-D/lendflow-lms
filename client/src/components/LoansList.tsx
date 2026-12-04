@@ -197,7 +197,7 @@ export const LoansList: React.FC<LoansListProps> = ({
                   type="button"
                   onClick={() => onCollect(loan)}
                   aria-label={`Collect payment for ${loan.loan_code}`}
-                  className={`h-8 rounded-lg px-3 text-xs font-semibold text-slate-900 ring-1 ring-inset ring-emerald-500 hover:bg-emerald-500 dark:text-emerald-400 dark:hover:bg-emerald-500 dark:hover:text-black ${focusRing}`}
+                  className={`h-8 rounded-lg px-3 bg-emerald-600 text-xs font-semibold text-black hover:bg-emerald-700 ${focusRing}`}
                 >
                   Collect
                 </button>

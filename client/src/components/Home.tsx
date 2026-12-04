@@ -57,12 +57,12 @@ function Stat({
   return (
     <div
       className={`lf-card lf-card-lift min-w-0 p-5 ${
-        featured ? 'dark border-white/10 bg-gradient-to-br from-[#121DE9] to-black' : ''
+        featured ? 'dark border-white/10 bg-[#003F88] dark:bg-[#003F88]' : ''
       }`}
     >
       <div className="flex items-start justify-between gap-2">
         <span className={featured ? 'text-xs text-white/70' : muted}>{label}</span>
-        <span aria-hidden className={featured ? 'lf-chip bg-[#FFBB00] text-black dark:bg-[#FFBB00]' : 'lf-chip'}>
+        <span aria-hidden className={featured ? 'lf-chip bg-[#FFBB00] text-black dark:bg-[#FFBB00] dark:text-black' : 'lf-chip'}>
           <Icon className="h-4 w-4" />
         </span>
       </div>
@@ -122,7 +122,7 @@ function DueRow({
           type="button"
           onClick={() => onCollect(loan)}
           aria-label={`Collect ${formatMoney(rem.amount_due, currency)} from ${rem.client_name}`}
-          className={`h-8 shrink-0 rounded-lg px-3 text-xs font-semibold text-slate-900 ring-1 ring-inset ring-emerald-500 hover:bg-emerald-500 dark:text-emerald-400 dark:hover:bg-emerald-500 dark:hover:text-black ${focusRing}`}
+          className={`h-8 shrink-0 rounded-lg px-3 bg-emerald-600 text-xs font-semibold text-black hover:bg-emerald-700 ${focusRing}`}
         >
           Collect
         </button>

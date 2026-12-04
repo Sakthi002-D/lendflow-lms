@@ -55,7 +55,7 @@ dialog::backdrop {
 .lf-hint {
   display: block;
   font-size: 0.8rem;
-  color: #737373;
+  color: #6b6b66;
   margin-block-end: 0.3rem;
 }
 
@@ -111,7 +111,7 @@ dialog::backdrop {
 
 .table-wrapper .clients-minimal-table tbody tr:hover th,
 .table-wrapper .clients-minimal-table tbody tr:hover td {
-  background-color: #fafafa;
+  background-color: #f6f6f3;
 }
 
 .dark .table-wrapper .clients-minimal-table tbody tr:hover th,
@@ -175,9 +175,9 @@ dialog::backdrop {
   min-height: 44px;
   padding: 0.625rem 0.85rem;
   border-radius: 0.5rem;
-  border: 1px solid #d4d4d4;
+  border: 1px solid #e2e2dc;
   background-color: #ffffff;
-  color: #000000;
+  color: #111111;
   box-sizing: border-box;
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
@@ -189,9 +189,9 @@ dialog::backdrop {
 }
 
 .lf-input:focus-visible {
-  outline: 2px solid #121de9;
+  outline: 2px solid #003f88;
   outline-offset: 1px;
-  border-color: #121de9;
+  border-color: #003f88;
 }
 
 @media (pointer: coarse) {
@@ -202,7 +202,7 @@ dialog::backdrop {
 
 .lf-error-msg {
   display: none;
-  color: #121de9;
+  color: #8a6100;
   font-size: 0.825rem;
   font-weight: 500;
   margin-block-start: 0.3rem;
@@ -213,8 +213,8 @@ dialog::backdrop {
 
 .lf-input:user-invalid,
 .lf-input.user-invalid-fallback {
-  border-color: #121de9;
-  background-color: #fff8e5;
+  border-color: #ffbb00;
+  background-color: #fff3cc;
 }
 .dark .lf-input:user-invalid,
 .dark .lf-input.user-invalid-fallback {
@@ -228,7 +228,7 @@ dialog::backdrop {
 }
 
 .lf-input:user-valid {
-  border-color: #121de9;
+  border-color: #003f88;
 }
 
 /* --- Modern Web Guidance: Responsive Sticky + Container-Query Data Tables --- */
@@ -240,7 +240,7 @@ dialog::backdrop {
 }
 
 .table-wrapper:focus-visible {
-  outline: 2px solid #121de9;
+  outline: 2px solid #003f88;
   outline-offset: 2px;
 }
 
@@ -258,15 +258,15 @@ dialog::backdrop {
 }
 
 .lf-table thead th {
-  background-color: #fafafa;
-  color: #525252;
+  background-color: #f6f6f3;
+  color: #6b6b66;
   font-weight: 500;
   font-size: 0.75rem;
   text-transform: none;
   letter-spacing: 0;
   padding: 0.8rem 1rem;
   text-align: start;
-  border-block-end: 1px solid #e5e5e5;
+  border-block-end: 1px solid #e2e2dc;
   white-space: nowrap;
 }
 
@@ -284,7 +284,7 @@ dialog::backdrop {
   font-weight: 600;
   text-align: start;
   padding: 0.875rem 1rem;
-  border-block-end: 1px solid #f2f2f2;
+  border-block-end: 1px solid #efefea;
 }
 
 .dark .lf-table tbody th {
@@ -294,7 +294,7 @@ dialog::backdrop {
 
 .lf-table tbody td {
   padding: 0.875rem 1rem;
-  border-block-end: 1px solid #f2f2f2;
+  border-block-end: 1px solid #efefea;
   vertical-align: middle;
 }
 
@@ -304,7 +304,7 @@ dialog::backdrop {
 
 .lf-table tbody tr:hover th,
 .lf-table tbody tr:hover td {
-  background-color: #fff8e5;
+  background-color: #f6f6f3;
 }
 .dark .lf-table tbody tr:hover th,
 .dark .lf-table tbody tr:hover td {
@@ -327,7 +327,7 @@ dialog::backdrop {
 
   .lf-table tbody tr {
     margin-block-end: 0.875rem;
-    border: 1px solid #e5e5e5;
+    border: 1px solid #e2e2dc;
     border-radius: 0.875rem;
     overflow: hidden;
     background-color: #ffffff;
@@ -343,8 +343,8 @@ dialog::backdrop {
     position: sticky;
     inset-block-start: 0;
     z-index: 2;
-    background-color: #fafafa;
-    border-block-end: 1px solid #e5e5e5;
+    background-color: #f6f6f3;
+    border-block-end: 1px solid #e2e2dc;
     padding: 0.75rem 1rem;
   }
 
@@ -370,49 +370,49 @@ dialog::backdrop {
     content: var(--label-2, "") ": ";
     font-weight: 600;
     font-size: 0.78rem;
-    color: #737373;
+    color: #6b6b66;
     text-align: start;
   }
   .lf-table tbody td:nth-child(3)::before {
     content: var(--label-3, "") ": ";
     font-weight: 600;
     font-size: 0.78rem;
-    color: #737373;
+    color: #6b6b66;
     text-align: start;
   }
   .lf-table tbody td:nth-child(4)::before {
     content: var(--label-4, "") ": ";
     font-weight: 600;
     font-size: 0.78rem;
-    color: #737373;
+    color: #6b6b66;
     text-align: start;
   }
   .lf-table tbody td:nth-child(5)::before {
     content: var(--label-5, "") ": ";
     font-weight: 600;
     font-size: 0.78rem;
-    color: #737373;
+    color: #6b6b66;
     text-align: start;
   }
   .lf-table tbody td:nth-child(6)::before {
     content: var(--label-6, "") ": ";
     font-weight: 600;
     font-size: 0.78rem;
-    color: #737373;
+    color: #6b6b66;
     text-align: start;
   }
   .lf-table tbody td:nth-child(7)::before {
     content: var(--label-7, "") ": ";
     font-weight: 600;
     font-size: 0.78rem;
-    color: #737373;
+    color: #6b6b66;
     text-align: start;
   }
   .lf-table tbody td:nth-child(8)::before {
     content: var(--label-8, "") ": ";
     font-weight: 600;
     font-size: 0.78rem;
-    color: #737373;
+    color: #6b6b66;
     text-align: start;
   }
 }
@@ -427,7 +427,7 @@ progress.lf-progress {
   block-size: 0.65rem;
   --progress-bar-radius: 1e5px;
   border-radius: var(--progress-bar-radius);
-  background: var(--progress-bar-track, #e5e5e5);
+  background: var(--progress-bar-track, #e2e2dc);
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.1);
   container-type: inline-size;
   --progress-bar-indeterminate-size: 30%;
@@ -460,13 +460,13 @@ progress.lf-progress--emerald {
   --progress-bar-fill: #ffbb00;
 }
 progress.lf-progress--sky {
-  --progress-bar-fill: #525252;
+  --progress-bar-fill: #003f88;
 }
 progress.lf-progress--amber {
   --progress-bar-fill: #ffbb00;
 }
 progress.lf-progress--red {
-  --progress-bar-fill: #121de9;
+  --progress-bar-fill: #8a6100;
 }
 
 progress.lf-progress::-webkit-progress-bar {
@@ -542,7 +542,7 @@ progress.lf-progress::-moz-progress-bar {
 }
 
 .visually-hidden:focus-visible + .lf-file-trigger {
-  outline: 2px solid #121de9;
+  outline: 2px solid #003f88;
   outline-offset: 2px;
 }
 
@@ -551,7 +551,7 @@ progress.lf-progress::-moz-progress-bar {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
-/* --- Brand fixes (YM Automation: black, yellow #FFBB00, white) --- */
+/* --- Brand fixes (Option B: black, yellow #FFBB00, white, navy #003F88) --- */
 
 /* White text on yellow is only 1.7:1, so text on solid yellow is black (12.4:1). */
 .bg-emerald-500,
@@ -568,33 +568,61 @@ progress.lf-progress::-moz-progress-bar {
   color: #000000 !important;
 }
 
-/* Light mode: yellow text on white is unreadable, so accent text is brand blue (8.8:1). */
+/* Light mode: yellow text on white is unreadable.
+   Links and success text are navy #003F88 (10.6:1); overdue and warning text is dark gold #8A6100 (5.4:1). */
 :is(
-  .text-emerald-400, .text-emerald-500, .text-emerald-600, .text-emerald-700, .text-emerald-800, .text-emerald-900,
-  .text-amber-500, .text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900,
-  .text-red-400, .text-red-500, .text-red-600, .text-red-700, .text-red-800, .text-red-900, .hover\:text-red-600:hover,
+  .text-emerald-500, .text-emerald-600, .text-emerald-700, .text-emerald-800, .text-emerald-900,
   .hover\:text-emerald-600:hover, .hover\:text-emerald-700:hover,
   .group:hover .group-hover\:text-emerald-600
 ):not(.dark *) {
-  color: #121de9;
+  color: #003f88;
+}
+:is(
+  .text-amber-500, .text-amber-600, .text-amber-700,
+  .text-red-500, .text-red-600, .text-red-700, .hover\:text-red-600:hover
+):not(.dark *) {
+  color: #8a6100;
 }
 .bg-emerald-600 :is(.text-emerald-600, .text-emerald-700) {
   color: #000000;
 }
 
-/* Focus: blue on white, yellow on black. */
+/* Warning and danger boxes: #FFF3CC tint, black text, yellow left border. */
+:is(.bg-amber-50, .bg-amber-100, .bg-red-50, .bg-red-100):not(.dark *),
+:is(.bg-amber-50, .bg-amber-100, .bg-red-50, .bg-red-100) :is(.text-amber-800, .text-amber-900, .text-red-800, .text-red-900):not(.dark *),
+:is(.text-amber-800, .text-amber-900, .text-red-800, .text-red-900):not(.dark *) {
+  color: #000000;
+}
+:is(.bg-amber-50, .bg-red-50):is(.p-3, .p-3\.5, .p-4, .p-5):not(.dark *) {
+  border-left: 3px solid #ffbb00;
+}
+/* Small yellow icon tiles keep their dark-gold icon */
+:is(.bg-amber-50, .bg-red-50).text-red-600:not(.dark *) {
+  color: #8a6100;
+}
+
+/* Selected states and outlined accents: navy on white (yellow stays on solid buttons). */
+:is(.border-emerald-500, .border-emerald-600, .border-emerald-700, .border-l-emerald-600):not(:is(.bg-emerald-500, .bg-emerald-600, .bg-emerald-700)):not(.dark *),
+[class*="has-[:checked]:border-emerald-600"]:has(:checked):not(.dark *) {
+  border-color: #003f88;
+}
+[class*="has-[:checked]:ring-emerald-500"]:has(:checked):not(.dark *) {
+  --tw-ring-color: #003f88;
+}
+
+/* Focus: 2px navy ring on light surfaces, yellow on black. */
 :is(
   .focus-visible\:ring-emerald-500:focus-visible,
   .peer:focus-visible ~ .peer-focus-visible\:ring-emerald-500
 ):not(.dark *) {
-  --tw-ring-color: #121de9;
+  --tw-ring-color: #003f88;
 }
 .focus\:ring-emerald-500\/20:focus:not(.dark *) {
-  --tw-ring-color: rgb(18 29 233 / 0.25);
+  --tw-ring-color: rgb(0 63 136 / 0.25);
 }
 .focus\:border-emerald-500:focus:not(.dark *),
 .focus\:border-emerald-600:focus:not(.dark *) {
-  border-color: #121de9;
+  border-color: #003f88;
 }
 .dark .lf-input:focus-visible,
 .dark .table-wrapper:focus-visible,
@@ -618,14 +646,14 @@ progress.lf-progress::-moz-progress-bar {
     border-color: rgb(255 187 0 / 0.4);
   }
 
-  /* Small icon chip: yellow icon on a blue / dark tint */
+  /* Small icon chip: navy icon on a pale navy tint (yellow icon on deep navy in dark mode) */
   .lf-chip {
-    @apply grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#121DE9] text-[#FFBB00] dark:bg-[#121DE9]/40;
+    @apply grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#E6EDF6] text-[#003F88] dark:bg-[#003F88]/40 dark:text-[#FFBB00];
   }
 
-  /* Initials avatar: blue circle, white letters */
+  /* Initials avatar: solid navy circle, white letters */
   .lf-avatar {
-    @apply relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#121DE9] text-xs font-semibold text-white;
+    @apply relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#003F88] text-xs font-semibold text-white;
   }
 
   /* Type scale */

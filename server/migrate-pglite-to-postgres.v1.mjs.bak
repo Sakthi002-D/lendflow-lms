@@ -1,0 +1,268 @@
+
+import 'dotenv/config';
+import pg from 'pg';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const { Pool } = pg;
+
+const exportFile = path.resolve('./data/pglite-export.json');
+const uploadsDir = path.resolve('./data/uploads');
+
+if (!process.env.DATABASE_URL) {
+  throw new Error('DATABASE_URL is missing from server/.env');
+}
+
+if (!fs.existsSync(exportFile)) {
+  throw new Error('PGlite export JSON was not found.');
+}
+
+const backup = JSON.parse(fs.readFileSync(exportFile, 'utf8'));
+
+const expectedCounts = {
+  settings: 20,
+  clients: 5,
+  loans: 6,
+  transactions: 15,
+  reminder_logs: 0,
+  loan_documents: 6,
+  cibil_checks: 5
+};
+
+for (const [table, expected] of Object.entries(expectedCounts)) {
+  if (!Array.isArray(backup[table]) || backup[table].length !== expected) {
+    throw new Error(`Export validation failed for ${table}.`);
+  }
+}
+
+// Verify every uploaded document exists before importing.
+for (const doc of backup.loan_documents) {
+  const relative = doc.storage_rel_path;
+
+  if (!relative || path.isAbsolute(relative)) {
+    throw new Error(`Invalid document path for document ID ${doc.id}`);
+  }
+
+  const absolute = path.resolve(uploadsDir, relative);
+
+  if (!absolute.startsWith(uploadsDir + path.sep) || !fs.existsSync(absolute)) {
+    throw new Error(`Missing uploaded document: ${relative}`);
+  }
+}
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL
+});
+
+const schema = `
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+  id SERIAL PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  full_name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  email TEXT DEFAULT '',
+  address TEXT DEFAULT '',
+  id_proof_ref TEXT DEFAULT '',
+  notes TEXT DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  pan_number TEXT DEFAULT '',
+  cibil_score INTEGER DEFAULT 0,
+  cibil_band TEXT DEFAULT '',
+  cibil_report_json TEXT DEFAULT '',
+  cibil_checked_at TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS loans (
+  id SERIAL PRIMARY KEY,
+  loan_code TEXT UNIQUE NOT NULL,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  principal_disbursed NUMERIC(14,2) NOT NULL,
+  principal_outstanding NUMERIC(14,2) NOT NULL,
+  monthly_interest_rate NUMERIC(6,3) NOT NULL,
+  interest_type TEXT NOT NULL DEFAULT 'REDUCING',
+  disbursement_date TEXT NOT NULL,
+  due_day INTEGER NOT NULL,
+  maturity_date TEXT DEFAULT '',
+  collateral_note TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ACTIVE',
+  closed_date TEXT DEFAULT '',
+  notes TEXT DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  loan_category TEXT NOT NULL DEFAULT 'UNSECURED',
+  asset_type TEXT DEFAULT 'NONE',
+  property_identifier TEXT DEFAULT '',
+  collateral_value NUMERIC(14,2) NOT NULL DEFAULT 0,
+  ltv_limit_percent NUMERIC(5,2) NOT NULL DEFAULT 60,
+  cibil_score_at_disbursement INTEGER DEFAULT 0,
+  policy_override BOOLEAN DEFAULT FALSE,
+  override_reason TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+  id SERIAL PRIMARY KEY,
+  receipt_no TEXT UNIQUE NOT NULL,
+  loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  tx_type TEXT NOT NULL,
+  tx_date TEXT NOT NULL,
+  total_amount NUMERIC(14,2) NOT NULL,
+  interest_component NUMERIC(14,2) NOT NULL DEFAULT 0,
+  principal_component NUMERIC(14,2) NOT NULL DEFAULT 0,
+  payment_mode TEXT NOT NULL DEFAULT 'UPI',
+  reference_no TEXT DEFAULT '',
+  balance_principal_after NUMERIC(14,2) NOT NULL,
+  notes TEXT DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS reminder_logs (
+  id SERIAL PRIMARY KEY,
+  reminder_key TEXT UNIQUE NOT NULL,
+  status TEXT NOT NULL,
+  snoozed_until TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS loan_documents (
+  id SERIAL PRIMARY KEY,
+  loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  doc_category TEXT NOT NULL DEFAULT 'PROMISSORY_NOTE',
+  title TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  file_size INTEGER NOT NULL,
+  storage_rel_path TEXT NOT NULL,
+  notes TEXT DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS cibil_checks (
+  id SERIAL PRIMARY KEY,
+  pan_number TEXT NOT NULL,
+  applicant_name TEXT DEFAULT '',
+  client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+  score INTEGER NOT NULL,
+  score_band TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'BUREAU_API_SANDBOX',
+  report_json TEXT NOT NULL,
+  checked_at TIMESTAMPTZ DEFAULT NOW()
+);
+`;
+
+const tableOrder = [
+  'settings',
+  'clients',
+  'loans',
+  'transactions',
+  'reminder_logs',
+  'loan_documents',
+  'cibil_checks'
+];
+
+let client;
+
+try {
+  client = await pool.connect();
+
+  console.log('Checking PostgreSQL connection...');
+  const connection = await client.query(
+    'SELECT current_database() AS database, current_user AS username'
+  );
+
+  console.log('Connected:', connection.rows[0]);
+
+  if (connection.rows[0].database !== 'lendflow') {
+    throw new Error('Connected database is not lendflow. Import cancelled.');
+  }
+
+  // Create schema first. No demo seeding or sample-data functions are called.
+  await client.query(schema);
+
+  // Refuse to import into tables that already contain data.
+  for (const table of tableOrder) {
+    const result = await client.query(
+      `SELECT COUNT(*)::int AS total FROM "${table}"`
+    );
+
+    if (result.rows[0].total !== 0) {
+      throw new Error(
+        `Table ${table} is not empty. Import cancelled to prevent duplicates.`
+      );
+    }
+  }
+
+  await client.query('BEGIN');
+
+  for (const table of tableOrder) {
+    const rows = backup[table];
+
+    if (rows.length === 0) {
+      console.log(`${table}: no records to import`);
+      continue;
+    }
+
+    const columns = Object.keys(rows[0]);
+
+    for (const row of rows) {
+      const values = columns.map(column => row[column]);
+      const placeholders = values.map((_, index) => `$${index + 1}`);
+
+      const sql = `
+        INSERT INTO "${table}" (${columns.map(c => `"${c}"`).join(', ')})
+        VALUES (${placeholders.join(', ')})
+      `;
+
+      await client.query(sql, values);
+    }
+
+    console.log(`${table}: imported ${rows.length} records`);
+  }
+
+  // Restore serial ID sequences to the imported maximum IDs.
+  for (const table of [
+    'clients',
+    'loans',
+    'transactions',
+    'reminder_logs',
+    'loan_documents',
+    'cibil_checks'
+  ]) {
+    await client.query(`
+      SELECT setval(
+        pg_get_serial_sequence('"${table}"', 'id'),
+        COALESCE((SELECT MAX(id) FROM "${table}"), 1),
+        EXISTS (SELECT 1 FROM "${table}")
+      )
+    `);
+  }
+
+  await client.query('COMMIT');
+
+  console.log('\nMigration completed successfully.');
+
+  for (const table of tableOrder) {
+    const result = await client.query(
+      `SELECT COUNT(*)::int AS total FROM "${table}"`
+    );
+    console.log(`${table}: ${result.rows[0].total}`);
+  }
+
+} catch (error) {
+  if (client) {
+    await client.query('ROLLBACK').catch(() => {});
+  }
+
+  console.error('\nMigration stopped:', error.message);
+  console.error('If import failed, your original PGlite database remains untouched.');
+  process.exitCode = 1;
+
+} finally {
+  client?.release();
+  await pool.end();
+}

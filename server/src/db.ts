@@ -254,6 +254,14 @@ const SCHEMA_SQL = `
   ALTER TABLE loans ADD COLUMN IF NOT EXISTS cibil_score_at_disbursement INTEGER DEFAULT 0;
   ALTER TABLE loans ADD COLUMN IF NOT EXISTS policy_override BOOLEAN DEFAULT FALSE;
   ALTER TABLE loans ADD COLUMN IF NOT EXISTS override_reason TEXT DEFAULT '';
+
+  -- Admin login (see migrations/002_app_users.sql). Not touched by clear-all / seed-demo.
+  CREATE TABLE IF NOT EXISTS app_users (
+    id SERIAL PRIMARY KEY,
+    username TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+  );
 `;
 
 // Same defaults as the original; inserted only when the key is absent.

@@ -5,6 +5,7 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  LogOut,
   Percent,
   Receipt,
   Search,
@@ -34,6 +35,8 @@ interface MoreViewProps {
   onRefresh: () => Promise<void> | void;
   onConfirmReset: (mode: 'CLEAR' | 'DEMO') => void;
   pushToast: (text: string, tone?: ToastMessage['tone']) => void;
+  username: string;
+  onLogout: () => void;
 }
 
 const card = 'rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900';
@@ -106,6 +109,8 @@ export const MoreView: React.FC<MoreViewProps> = ({
   onRefresh,
   onConfirmReset,
   pushToast,
+  username,
+  onLogout,
 }) => {
   const [tab, setTab] = useState<Section>('receipts');
   const [visibleReceipts, setVisibleReceipts] = useState(10);
@@ -444,6 +449,18 @@ export const MoreView: React.FC<MoreViewProps> = ({
       {/* Data & app */}
       <div id="more-panel-data" role="tabpanel" aria-labelledby="more-tab-data" hidden={tab !== 'data'} className="space-y-4">
         <PanelHeader title="Data & app" hint="Android app, exports and demo data." />
+        <div className={`${card} flex items-center gap-3 p-4`}>
+          <span className={iconBox} aria-hidden>
+            <ShieldCheck className="h-4 w-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className={muted}>Signed in as</div>
+            <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">{username}</div>
+          </div>
+          <button type="button" onClick={onLogout} className={outlineBtn}>
+            <LogOut className="h-3.5 w-3.5" aria-hidden /> Logout
+          </button>
+        </div>
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <Card icon={Smartphone} heading="Android app & web sync" hint="Open the URL in Chrome on your phone, then tap Add to Home screen.">
             {data.lan_urls.length > 0 ? (

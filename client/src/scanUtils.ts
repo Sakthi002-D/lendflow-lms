@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import type { LoanDocumentItem } from './types';
-import { getDocumentFileUrl } from './api';
+import { fetchDocumentBlob, saveBlobAsFile } from './api';
 
 export interface ProcessedScanPayload {
   id: string;
@@ -135,9 +135,7 @@ export async function processScannedFile(
 }
 
 export async function shareLoanDocument(doc: LoanDocumentItem): Promise<void> {
-  const url = getDocumentFileUrl(doc.id, false);
-  const res = await fetch(url);
-  const blob = await res.blob();
+  const blob = await fetchDocumentBlob(doc.id);
 
   if (Capacitor.isNativePlatform()) {
     const reader = new FileReader();
@@ -172,10 +170,5 @@ export async function shareLoanDocument(doc: LoanDocumentItem): Promise<void> {
   }
 
   // Fallback to direct file download
-  const a = document.createElement('a');
-  a.href = getDocumentFileUrl(doc.id, true);
-  a.download = doc.file_name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  saveBlobAsFile(blob, doc.file_name);
 }

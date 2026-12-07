@@ -38,6 +38,7 @@ import {
   Lock,
   Unlock,
   Building2,
+  LogOut,
 } from 'lucide-react';
 import type {
   BootstrapData,
@@ -58,9 +59,14 @@ import {
   formatMoney,
   formatPlainDate,
   getApiBaseUrl,
+  getSession,
+  logout,
+  onSessionChange,
   previewNextMonthlyDueDate,
   setApiBaseUrl,
 } from './api';
+import type { AuthSession } from './api';
+import { LoginScreen } from './components/LoginScreen';
 import {
   exportClientLedgerToExcel,
   generateClientLedgerPdf,
@@ -150,7 +156,37 @@ const PAYMENT_MODES = [
   { value: 'CHEQUE', label: 'Cheque' },
 ];
 
+/** Shows the login screen until there is a session; any 401 from the API signs out. */
 export const App: React.FC = () => {
+  const [session, setSessionState] = useState<AuthSession | null>(() => getSession());
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(
+    () =>
+      onSessionChange((next) => {
+        // Keep "You have signed out." from the Logout button; otherwise it was a 401 / expiry.
+        setNotice((n) => (next ? null : n ?? 'Your session ended. Please sign in again.'));
+        setSessionState(next);
+      }),
+    []
+  );
+
+  useEffect(() => {
+    // The login page is always light, whatever theme the dashboard uses.
+    if (!session) document.documentElement.classList.remove('dark');
+  }, [session]);
+
+  if (!session) return <LoginScreen notice={notice} />;
+
+  const handleLogout = () => {
+    setNotice('You have signed out.');
+    logout();
+  };
+
+  return <LendFlowApp key={session.token} username={session.username} onLogout={handleLogout} />;
+};
+
+const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ username, onLogout }) => {
   const [data, setData] = useState<BootstrapData | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -964,6 +1000,24 @@ export const App: React.FC = () => {
               className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800"
             >
               {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+          <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-2'} pt-1`}>
+            {!sidebarCollapsed && (
+              <div className="min-w-0 flex-1 text-xs">
+                <div className="text-slate-500 dark:text-slate-400">Signed in as</div>
+                <div className="font-semibold text-white truncate" title={username}>{username}</div>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Log out"
+              title="Log out"
+              className={`shrink-0 rounded-lg border border-white/15 text-xs font-semibold text-slate-200 transition-colors hover:border-[#FFBB00] hover:text-[#FFBB00] flex items-center gap-1.5 ${sidebarCollapsed ? 'p-2' : 'px-2.5 py-1.5'}`}
+            >
+              <LogOut className="w-4 h-4" />
+              {!sidebarCollapsed && 'Logout'}
             </button>
           </div>
         </div>
@@ -2709,6 +2763,8 @@ export const App: React.FC = () => {
               onRefresh={refreshData}
               onConfirmReset={setConfirmResetMode}
               pushToast={pushToast}
+              username={username}
+              onLogout={onLogout}
             />
           )}
         </main>

@@ -29,9 +29,77 @@ export function setApiBaseUrl(url: string): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Auth session: token kept in memory and in localStorage so a refresh keeps the session.
+// ---------------------------------------------------------------------------
+
+const STORAGE_AUTH_KEY = 'lendflow_auth_session';
+
+export interface AuthSession {
+  token: string;
+  username: string;
+}
+
+function loadSession(): AuthSession | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_AUTH_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed.token === 'string' && typeof parsed.username === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+let session: AuthSession | null = loadSession();
+const sessionListeners = new Set<(s: AuthSession | null) => void>();
+
+export function getSession(): AuthSession | null {
+  return session;
+}
+
+function setSession(next: AuthSession | null): void {
+  session = next;
+  if (next) localStorage.setItem(STORAGE_AUTH_KEY, JSON.stringify(next));
+  else localStorage.removeItem(STORAGE_AUTH_KEY);
+  sessionListeners.forEach((fn) => fn(next));
+}
+
+/** Subscribe to sign-in / sign-out (including automatic sign-out on a 401). Returns unsubscribe. */
+export function onSessionChange(fn: (s: AuthSession | null) => void): () => void {
+  sessionListeners.add(fn);
+  return () => sessionListeners.delete(fn);
+}
+
+export function logout(): void {
+  setSession(null);
+}
+
+export async function login(username: string, password: string): Promise<AuthSession> {
+  const res = await fetch(`${getApiBaseUrl()}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.token) {
+    throw new Error(body?.error || `Sign-in failed (${res.status})`);
+  }
+  const next = { token: String(body.token), username: String(body.user?.username ?? username) };
+  setSession(next);
+  return next;
+}
+
+/** fetch() against the API with the Bearer token; any 401 signs the user out. */
+async function authFetch(path: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  if (session) headers.set('Authorization', `Bearer ${session.token}`);
+  const res = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers });
+  if (res.status === 401 && session) setSession(null);
+  return res;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const base = getApiBaseUrl();
-  const res = await fetch(`${base}${path}`, {
+  const res = await authFetch(path, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -134,9 +202,32 @@ export const api = {
   clearAll: () => request<{ ok: boolean }>('/api/admin/clear-all', { method: 'POST' }),
 };
 
-export function getDocumentFileUrl(docId: number, download = false): string {
-  const base = getApiBaseUrl();
-  return `${base}/api/documents/${docId}/file${download ? '?download=1' : ''}`;
+/** Downloads a stored document with the Bearer token (plain links cannot send it). */
+export async function fetchDocumentBlob(docId: number): Promise<Blob> {
+  const res = await authFetch(`/api/documents/${docId}/file`);
+  if (!res.ok) {
+    let msg = `Could not load document (${res.status})`;
+    try {
+      const errJson = await res.json();
+      if (errJson?.error) msg = errJson.error;
+    } catch {
+      // ignore json parse failure
+    }
+    throw new Error(msg);
+  }
+  return res.blob();
+}
+
+/** Saves a Blob as a file through a temporary object URL. */
+export function saveBlobAsFile(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 export function formatFileSize(bytes: number): string {

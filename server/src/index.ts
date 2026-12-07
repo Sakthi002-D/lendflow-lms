@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Temporal } from 'temporal-polyfill';
 import { getDb, clearAllPortfolioData, seedSamplePortfolio, uploadsDir } from './db.js';
+import { corsOptions, ensureAdminUser, registerAuthRoutes, requireAuth } from './auth.js';
 import {
   LoanRow,
   TransactionRow,
@@ -32,8 +33,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = Number(process.env.PORT || 4050);
 
-app.use(cors());
+// Behind a reverse proxy (e.g. Render), set TRUST_PROXY=1 so the login rate limit sees the real client IP.
+const trustProxyHops = Number(process.env.TRUST_PROXY || 0);
+if (Number.isInteger(trustProxyHops) && trustProxyHops > 0) app.set('trust proxy', trustProxyHops);
+
+app.use(cors(corsOptions()));
 app.use(express.json({ limit: '35mb' }));
+
+// Every /api route requires a Bearer token except /api/auth/login and /api/health.
+app.use('/api', requireAuth);
+registerAuthRoutes(app, getDb);
 
 interface LoanDocumentRow {
   id: number;
@@ -1562,6 +1571,7 @@ if (fs.existsSync(clientDist)) {
 }
 
 getDb()
+  .then((db) => ensureAdminUser(db))
   .then(() => {
     app.listen(PORT, '0.0.0.0', () => {
       const ips = getLanAddresses();
@@ -1572,6 +1582,6 @@ getDb()
     });
   })
   .catch((err) => {
-    console.error('Failed to initialize database:', err);
+    console.error('Failed to start LendFlow server:', err instanceof Error ? err.message : err);
     process.exit(1);
   });

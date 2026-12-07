@@ -13,8 +13,9 @@ import {
   X,
   FolderCheck,
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import type { ComputedLoan, LoanDocumentItem } from '../types';
-import { api, formatFileSize, getDocumentFileUrl } from '../api';
+import { api, fetchDocumentBlob, formatFileSize, saveBlobAsFile } from '../api';
 import {
   ProcessedScanPayload,
   processScannedFile,
@@ -62,6 +63,62 @@ export const LoanDocumentsModal: React.FC<LoanDocumentsModalProps> = ({
   const [dragActive, setDragActive] = useState(false);
 
   const [previewDoc, setPreviewDoc] = useState<LoanDocumentItem | null>(null);
+  // Documents need the Bearer token, so they are fetched and shown through object URLs.
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewDocId = previewDoc?.id ?? null;
+
+  useEffect(() => {
+    setPreviewUrl(null);
+    setPreviewError(null);
+    if (previewDocId === null) return;
+    let objectUrl: string | null = null;
+    let cancelled = false;
+    fetchDocumentBlob(previewDocId)
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setPreviewUrl(objectUrl);
+      })
+      .catch((err: any) => {
+        if (!cancelled) setPreviewError(err?.message || 'Could not load document');
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [previewDocId]);
+
+  const handleDownloadDoc = async (doc: LoanDocumentItem) => {
+    try {
+      if (Capacitor.isNativePlatform()) {
+        // Android WebView cannot save object-URL downloads; use the share sheet (Save to Files, etc.).
+        await shareLoanDocument(doc);
+        return;
+      }
+      saveBlobAsFile(await fetchDocumentBlob(doc.id), doc.file_name);
+    } catch (err: any) {
+      pushToast(err?.message || 'Failed to download document', 'error');
+    }
+  };
+
+  const openPreviewFullScreen = () => {
+    if (!previewUrl || !previewDoc) return;
+    if (previewDoc.mime_type === 'application/pdf') {
+      window.open(previewUrl, '_blank', 'noopener');
+      return;
+    }
+    // Show images inside an <img> so an uploaded SVG can never run script in the app's origin.
+    const win = window.open('', '_blank');
+    if (!win) return;
+    win.document.title = previewDoc.title;
+    win.document.body.style.cssText = 'margin:0;background:#111;display:flex;align-items:center;justify-content:center;min-height:100vh';
+    const img = win.document.createElement('img');
+    img.src = previewUrl;
+    img.alt = previewDoc.title;
+    img.style.cssText = 'max-width:100%;max-height:100vh;object-fit:contain';
+    win.document.body.appendChild(img);
+  };
 
   useEffect(() => {
     if (!loan) {
@@ -449,15 +506,15 @@ export const LoanDocumentsModal: React.FC<LoanDocumentsModalProps> = ({
                             >
                               <Eye className="w-3.5 h-3.5" />
                             </button>
-                            <a
-                              href={getDocumentFileUrl(doc.id, true)}
-                              download={doc.file_name}
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadDoc(doc)}
                               title="Download file"
                               aria-label={`Download ${doc.title}`}
                               className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
                             >
                               <Download className="w-3.5 h-3.5" />
-                            </a>
+                            </button>
                             <button
                               type="button"
                               onClick={() => shareLoanDocument(doc)}
@@ -489,25 +546,29 @@ export const LoanDocumentsModal: React.FC<LoanDocumentsModalProps> = ({
                     <>
                       <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-200 dark:border-slate-800">
                         <span className="text-xs font-bold truncate">{previewDoc.title}</span>
-                        <a
-                          href={getDocumentFileUrl(previewDoc.id, false)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[11px] font-semibold text-emerald-600 hover:underline inline-flex items-center gap-1 shrink-0"
+                        <button
+                          type="button"
+                          onClick={openPreviewFullScreen}
+                          disabled={!previewUrl}
+                          className="text-[11px] font-semibold text-emerald-600 hover:underline disabled:opacity-50 inline-flex items-center gap-1 shrink-0"
                         >
                           Full Screen <ExternalLink className="w-3 h-3" />
-                        </a>
+                        </button>
                       </div>
                       <div className="flex-1 flex items-center justify-center overflow-hidden rounded-lg bg-white dark:bg-slate-900">
-                        {previewDoc.mime_type === 'application/pdf' ? (
+                        {previewError ? (
+                          <p role="alert" className="text-xs text-red-600 dark:text-red-400 p-3 text-center">{previewError}</p>
+                        ) : !previewUrl ? (
+                          <p className="text-xs text-slate-500 p-3">Loading document...</p>
+                        ) : previewDoc.mime_type === 'application/pdf' ? (
                           <iframe
                             title={previewDoc.title}
-                            src={getDocumentFileUrl(previewDoc.id, false)}
+                            src={previewUrl}
                             className="w-full h-64 border-0 rounded-lg"
                           />
                         ) : (
                           <img
-                            src={getDocumentFileUrl(previewDoc.id, false)}
+                            src={previewUrl}
                             alt={previewDoc.title}
                             className="max-h-64 w-auto object-contain rounded-lg"
                           />

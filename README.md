@@ -41,3 +41,41 @@ npm run android:open
 ```
 
 Inside the Android APK, open **More -> Custom API Server URL** to point the app to your Mac's LAN IP (`http://<LAN-IP>:4050`) or your cloud server URL.
+
+---
+
+## Security / Login (required before putting the app online)
+
+Every `/api` route needs a signed-in admin (`Authorization: Bearer <token>`), except
+`POST /api/auth/login` and `GET /api/health`. Tokens expire after 12 hours. Failed sign-ins
+are limited to 5 per 15 minutes per IP.
+
+Add these keys to `server/.env` (never commit `.env`; the values below are placeholders):
+
+```ini
+# Required. Long random string used to sign login tokens (at least 32 characters).
+# Generate one with:  node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+SESSION_SECRET=<long-random-string>
+
+# Used ONLY on the first start, when no user exists yet, to create the admin account.
+ADMIN_USERNAME=<your-admin-username>
+ADMIN_PASSWORD=<a-strong-password-at-least-8-characters>
+
+# Optional. Comma-separated browser origins allowed to call the API from another site.
+# Not needed when the web app is served by this server (same origin).
+# The Capacitor Android app runs at http://localhost, so add it when you use the APK:
+ALLOWED_ORIGIN=http://localhost,https://your-frontend.example.com
+
+# Optional. Set to 1 when running behind one reverse proxy (e.g. Render) so the
+# login rate limit sees the real client IP. Leave unset when not behind a proxy.
+# TRUST_PROXY=1
+```
+
+Notes:
+- The server refuses to start if `SESSION_SECRET` is missing, or if no user exists yet and
+  `ADMIN_USERNAME` / `ADMIN_PASSWORD` are missing.
+- After the admin has been created, changing `ADMIN_PASSWORD` in `.env` does **not** change the
+  stored password; you can remove `ADMIN_PASSWORD` from `.env` after the first start.
+- Changing `SESSION_SECRET` signs everyone out (all existing tokens stop working).
+- Passwords are stored as scrypt hashes in the `app_users` table (both PostgreSQL and PGlite;
+  see `server/migrations/002_app_users.sql`). "Clear all data" does not remove the admin.

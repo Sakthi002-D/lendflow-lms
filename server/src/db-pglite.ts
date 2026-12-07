@@ -121,6 +121,13 @@ async function initSchema(db: PGlite): Promise<void> {
     ALTER TABLE loans ADD COLUMN IF NOT EXISTS cibil_score_at_disbursement INTEGER DEFAULT 0;
     ALTER TABLE loans ADD COLUMN IF NOT EXISTS policy_override BOOLEAN DEFAULT FALSE;
     ALTER TABLE loans ADD COLUMN IF NOT EXISTS override_reason TEXT DEFAULT '';
+
+    CREATE TABLE IF NOT EXISTS app_users (
+      id SERIAL PRIMARY KEY,
+      username TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
   `);
 
   const defaultSettings: Record<string, string> = {

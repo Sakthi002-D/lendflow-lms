@@ -39,6 +39,10 @@ import {
   Unlock,
   Building2,
   LogOut,
+  Phone,
+  Mail,
+  CreditCard,
+  MapPin,
 } from 'lucide-react';
 import type {
   BootstrapData,
@@ -2157,20 +2161,15 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                     setSelectedClientId(null);
                     setClientLedgerData(null);
                   }}
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-emerald-600"
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                 >
-                  <ArrowLeft className="w-4 h-4" /> Back to All Clients
+                  <ArrowLeft className="w-4 h-4" /> All clients
                 </button>
 
                 {clientLedgerData && (
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openNewLoanModal(clientLedgerData.client.id)}
-                      className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <Plus className="w-4 h-4" /> Lend Loan to Client
-                    </button>
+                    {/* Exports grouped into one quiet segmented control */}
+                    <div role="group" aria-label="Statement exports" className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 divide-x divide-slate-200 dark:border-white/10 dark:bg-slate-900 dark:text-slate-300 dark:divide-white/10">
                     <button
                       type="button"
                       onClick={() =>
@@ -2182,9 +2181,10 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                           'download'
                         )
                       }
-                      className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold inline-flex items-center gap-1.5"
+                      title="Download statement PDF"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 hover:bg-slate-50 hover:text-slate-900 dark:hover:bg-white/5 dark:hover:text-white"
                     >
-                      <FileText className="w-4 h-4 text-emerald-600" /> Statement PDF
+                      <FileText className="w-4 h-4" /> PDF
                     </button>
                     <button
                       type="button"
@@ -2197,9 +2197,10 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                           'share'
                         )
                       }
-                      className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold inline-flex items-center gap-1.5"
+                      title="Share statement"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 hover:bg-slate-50 hover:text-slate-900 dark:hover:bg-white/5 dark:hover:text-white"
                     >
-                      <Share2 className="w-4 h-4 text-sky-600" /> Share
+                      <Share2 className="w-4 h-4" /> Share
                     </button>
                     <button
                       type="button"
@@ -2207,9 +2208,18 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                         exportClientLedgerToExcel(clientLedgerData.client, clientLedgerData.ledger);
                         pushToast('Downloaded Client Ledger Excel (.xlsx)!');
                       }}
-                      className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold inline-flex items-center gap-1.5"
+                      title="Download ledger Excel"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 hover:bg-slate-50 hover:text-slate-900 dark:hover:bg-white/5 dark:hover:text-white"
                     >
-                      <FileSpreadsheet className="w-4 h-4 text-emerald-600" /> Excel
+                      <FileSpreadsheet className="w-4 h-4" /> Excel
+                    </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openNewLoanModal(clientLedgerData.client.id)}
+                      className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-black text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Plus className="w-4 h-4" /> Lend loan
                     </button>
                   </div>
                 )}
@@ -2224,125 +2234,190 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                 </div>
               ) : (
                 <>
-                  {/* Client Profile & Aggregate Balances Banner */}
-                  <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm grid grid-cols-1 md:grid-cols-4 gap-4">
-                    <div className="md:col-span-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
-                          {clientLedgerData.client.code}
-                        </span>
-                        <h2 className="text-xl font-bold">{clientLedgerData.client.full_name}</h2>
-                        {clientLedgerData.client.cibil_score >= 300 ? (
-                          <span
-                            className={`px-2 py-0.5 text-xs font-bold rounded-full border ${getCibilBandBadgeClass(
-                              clientLedgerData.client.cibil_band
-                            )}`}
-                          >
-                            CIBIL {clientLedgerData.client.cibil_score} ({clientLedgerData.client.cibil_band})
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleNavSelect('eligibility')}
-                            className="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 hover:underline"
-                          >
-                            Check PAN CIBIL →
-                          </button>
-                        )}
-                      </div>
-                      <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                        {clientLedgerData.client.phone}
-                        {clientLedgerData.client.email ? ` • ${clientLedgerData.client.email}` : ''}
-                        {clientLedgerData.client.pan_number
-                          ? ` • PAN: ${clientLedgerData.client.pan_number}`
-                          : ''}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-1">
-                        {clientLedgerData.client.address || 'No address saved'}
-                        {clientLedgerData.client.id_proof_ref
-                          ? ` • ${clientLedgerData.client.id_proof_ref}`
-                          : ''}
-                      </p>
-                      {clientLedgerData.client.cibil_report && (
-                        <div className="mt-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 text-xs flex flex-wrap items-center gap-x-3 gap-y-1">
-                          <span className="font-bold text-slate-700 dark:text-slate-200">
-                            CIBIL Bureau Summary:
-                          </span>
-                          <span>
-                            <strong>{clientLedgerData.client.cibil_report.total_loans_count} Loans</strong> (
-                            {clientLedgerData.client.cibil_report.active_accounts} Active •{' '}
-                            {clientLedgerData.client.cibil_report.closed_accounts} Closed)
-                          </span>
-                          <span>
-                            Total Loan Amt:{' '}
-                            <strong>
-                              {formatMoney(
-                                clientLedgerData.client.cibil_report.total_sanctioned_amount,
-                                currency
-                              )}
-                            </strong>
-                          </span>
-                          <span
-                            className={
-                              clientLedgerData.client.cibil_report.total_late_payments_count > 0
-                                ? 'text-red-600 dark:text-red-400 font-semibold'
-                                : 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                            }
-                          >
-                            Late Payments: {clientLedgerData.client.cibil_report.total_late_payments_count} (
-                            {clientLedgerData.client.cibil_report.on_time_payment_pct}% on-time)
-                          </span>
-                          <span>
-                            Credit Enquiries:{' '}
-                            <strong>{clientLedgerData.client.cibil_report.enquiries_last_6m} in 6m</strong> (
-                            {clientLedgerData.client.cibil_report.total_enquiries_count} total)
-                          </span>
+                  {/* Client profile: identity, contact details and credit bureau snapshot */}
+                  {(() => {
+                    const c = clientLedgerData.client;
+                    const activeLoans = clientLedgerData.loans.filter((l) => l.status === 'ACTIVE');
+                    const initials = c.full_name
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((w) => w[0]!.toUpperCase())
+                      .join('');
+                    const bureau = c.cibil_report;
+                    const metaItem = 'inline-flex min-w-0 items-center gap-1.5';
+                    const balances = [
+                      {
+                        label: 'Total receivable',
+                        value: activeLoans.reduce((s, l) => s + l.total_outstanding, 0),
+                        hint: `${activeLoans.length} active loan${activeLoans.length === 1 ? '' : 's'}`,
+                        icon: Wallet,
+                        primary: true,
+                      },
+                      {
+                        label: 'Principal outstanding',
+                        value: activeLoans.reduce((s, l) => s + l.principal_outstanding, 0),
+                        hint: `${clientLedgerData.loans.length} loan${clientLedgerData.loans.length === 1 ? '' : 's'} in total`,
+                        icon: Landmark,
+                        primary: false,
+                      },
+                      {
+                        label: 'Unpaid interest',
+                        value: activeLoans.reduce((s, l) => s + l.accrued_interest_unpaid, 0),
+                        hint: 'Accrued up to today',
+                        icon: Clock,
+                        primary: false,
+                      },
+                      {
+                        label: 'Interest received',
+                        value: clientLedgerData.loans.reduce((s, l) => s + l.total_interest_paid, 0),
+                        hint: 'Lifetime, all loans',
+                        icon: TrendingUp,
+                        primary: false,
+                      },
+                    ];
+                    return (
+                      <>
+                        <div className="lf-card p-5 sm:p-6">
+                          <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                            <div aria-hidden className="lf-avatar h-14 w-14 text-lg ring-4 ring-[#FFBB00]/25">
+                              {initials || '?'}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h2 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{c.full_name}</h2>
+                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-500 dark:bg-white/5 dark:text-slate-400">
+                                  {c.code}
+                                </span>
+                                {c.cibil_score >= 300 ? (
+                                  <span
+                                    className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${getCibilBandBadgeClass(c.cibil_band)}`}
+                                  >
+                                    CIBIL {c.cibil_score} · {c.cibil_band}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleNavSelect('eligibility')}
+                                    className="rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-xs font-medium text-slate-600 hover:border-[#FFBB00] hover:text-slate-900 dark:border-white/20 dark:text-slate-300 dark:hover:text-white"
+                                  >
+                                    Check CIBIL →
+                                  </button>
+                                )}
+                              </div>
+                              <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-slate-500 dark:text-slate-400">
+                                {c.phone && (
+                                  <a href={`tel:${c.phone.replace(/\s+/g, '')}`} className={`${metaItem} hover:text-slate-900 dark:hover:text-white`}>
+                                    <Phone className="h-3.5 w-3.5 shrink-0" aria-hidden /> {c.phone}
+                                  </a>
+                                )}
+                                {c.email && (
+                                  <span className={metaItem}>
+                                    <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden /> <span className="truncate">{c.email}</span>
+                                  </span>
+                                )}
+                                {c.pan_number && (
+                                  <span className={metaItem}>
+                                    <CreditCard className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                                    <span className="font-mono text-xs">{c.pan_number}</span>
+                                  </span>
+                                )}
+                                {(c.address || c.id_proof_ref) && (
+                                  <span className={metaItem}>
+                                    <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                                    <span className="truncate">
+                                      {[c.address, c.id_proof_ref].filter(Boolean).join(' · ')}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {bureau && (
+                            <div className="mt-5 border-t border-slate-100 pt-4 dark:border-white/10">
+                              <div className="mb-3 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                                Credit bureau snapshot
+                              </div>
+                              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+                                <div>
+                                  <dt className="text-xs text-slate-500 dark:text-slate-400">Bureau loans</dt>
+                                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">
+                                    {bureau.total_loans_count}
+                                    <span className="ml-1 font-normal text-slate-500 dark:text-slate-400">
+                                      ({bureau.active_accounts} active · {bureau.closed_accounts} closed)
+                                    </span>
+                                  </dd>
+                                </div>
+                                <div>
+                                  <dt className="text-xs text-slate-500 dark:text-slate-400">Total sanctioned</dt>
+                                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">
+                                    {formatMoney(bureau.total_sanctioned_amount, currency)}
+                                  </dd>
+                                </div>
+                                <div>
+                                  <dt className="text-xs text-slate-500 dark:text-slate-400">On-time payments</dt>
+                                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">
+                                    {bureau.on_time_payment_pct}%
+                                    <span
+                                      className={`ml-1 font-normal ${
+                                        bureau.total_late_payments_count > 0 ? 'text-amber-800 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'
+                                      }`}
+                                    >
+                                      ({bureau.total_late_payments_count} late)
+                                    </span>
+                                  </dd>
+                                </div>
+                                <div>
+                                  <dt className="text-xs text-slate-500 dark:text-slate-400">Enquiries (6 months)</dt>
+                                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">
+                                    {bureau.enquiries_last_6m}
+                                    <span className="ml-1 font-normal text-slate-500 dark:text-slate-400">
+                                      of {bureau.total_enquiries_count} total
+                                    </span>
+                                  </dd>
+                                </div>
+                              </dl>
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
 
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                      <div className="text-xs text-slate-500 font-semibold">Principal Outstanding</div>
-                      <div className="text-lg font-extrabold mt-0.5">
-                        {formatMoney(
-                          clientLedgerData.loans
-                            .filter((l) => l.status === 'ACTIVE')
-                            .reduce((s, l) => s + l.principal_outstanding, 0),
-                          currency
-                        )}
-                      </div>
-                      <div className="text-xs text-red-600 dark:text-red-400 font-medium mt-0.5">
-                        Unpaid Int:{' '}
-                        {formatMoney(
-                          clientLedgerData.loans
-                            .filter((l) => l.status === 'ACTIVE')
-                            .reduce((s, l) => s + l.accrued_interest_unpaid, 0),
-                          currency
-                        )}
-                      </div>
-                    </div>
+                        {/* Balances: four calm tiles, the receivable one marked with the brand yellow */}
+                        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+                          {balances.map((b) => (
+                            <div
+                              key={b.label}
+                              className={`lf-card relative min-w-0 overflow-hidden p-4 sm:p-5 ${
+                                b.primary ? 'before:absolute before:inset-x-0 before:top-0 before:h-1 before:bg-[#FFBB00]' : ''
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-xs text-slate-500 dark:text-slate-400">{b.label}</span>
+                                <span aria-hidden className="lf-chip h-7 w-7">
+                                  <b.icon className="h-3.5 w-3.5" />
+                                </span>
+                              </div>
+                              <div className="lf-stat-value text-slate-900 dark:text-white">{formatMoney(b.value, currency)}</div>
+                              <div className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">{b.hint}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    );
+                  })()}
 
-                    <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900">
-                      <div className="text-xs text-emerald-800 dark:text-emerald-300 font-semibold">
-                        Total Balance Receivable
-                      </div>
-                      <div className="text-xl font-extrabold text-emerald-900 dark:text-emerald-200 mt-0.5">
-                        {formatMoney(
-                          clientLedgerData.loans
-                            .filter((l) => l.status === 'ACTIVE')
-                            .reduce((s, l) => s + l.total_outstanding, 0),
-                          currency
-                        )}
-                      </div>
-                      <div className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">
-                        Interest Paid:{' '}
-                        {formatMoney(
-                          clientLedgerData.loans.reduce((s, l) => s + l.total_interest_paid, 0),
-                          currency
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                  {clientLedgerData.loans.length > 0 ? (
+                    <h3 className="pt-1 text-sm font-semibold text-slate-900 dark:text-white">
+                      Loans <span className="font-normal text-slate-400">({clientLedgerData.loans.length})</span>
+                    </h3>
+                  ) : (
+                    <EmptyState
+                      title="No loans for this client yet"
+                      hint="Lend the first loan and it will appear here with its full ledger."
+                      actionLabel="Lend loan"
+                      onAction={() => openNewLoanModal(clientLedgerData.client.id)}
+                    />
+                  )}
 
                   {/* Client's Loans Cards */}
                   <div className="grid grid-cols-1 gap-3">
@@ -2431,15 +2506,33 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   </div>
 
                   {/* Chronological Client Ledger Table */}
-                  <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-                    <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-                      <h3 id="client-ledger-caption" className="text-base font-bold">
-                        Chronological Client Ledger (Statement of Account)
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Includes all disbursements, monthly interest accruals up to today, and payments received
-                      </p>
+                  <div className="lf-card overflow-hidden">
+                    <div className="flex flex-wrap items-end justify-between gap-2 px-5 py-4 border-b border-slate-100 dark:border-white/10">
+                      <div>
+                        <h3 id="client-ledger-caption" className="text-sm font-semibold text-slate-900 dark:text-white">
+                          Statement of account
+                        </h3>
+                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                          Disbursements, monthly interest up to today and payments, oldest first
+                        </p>
+                      </div>
+                      {clientLedgerData.ledger.length > 0 && (
+                        <span className="text-xs tabular-nums text-slate-400">
+                          {clientLedgerData.ledger.length} entr{clientLedgerData.ledger.length === 1 ? 'y' : 'ies'}
+                        </span>
+                      )}
                     </div>
+                    {clientLedgerData.ledger.length === 0 ? (
+                      <div className="flex flex-col items-center px-6 py-12 text-center">
+                        <span aria-hidden className="lf-chip mb-3 h-10 w-10 rounded-full">
+                          <FileText className="h-5 w-5" />
+                        </span>
+                        <div className="text-sm font-medium text-slate-900 dark:text-white">No entries yet</div>
+                        <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                          The statement fills in automatically once a loan is disbursed.
+                        </div>
+                      </div>
+                    ) : (
                     <div tabIndex={0} role="region" aria-labelledby="client-ledger-caption" className="table-wrapper">
                       <table
                         className="lf-table client-ledger-table"
@@ -2494,6 +2587,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                         </tbody>
                       </table>
                     </div>
+                    )}
                   </div>
                 </>
               )}

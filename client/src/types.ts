@@ -107,6 +107,9 @@ export interface ClientSummary {
   email: string;
   address: string;
   pan_number: string;
+  /** True when a profile photo is stored; photo_version changes with every new photo. */
+  has_photo?: boolean;
+  photo_version?: string | null;
   id_proof_ref: string;
   notes: string;
   created_at: string;

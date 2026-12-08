@@ -113,6 +113,38 @@ function withoutCibil<T extends Record<string, unknown>>(row: T): Omit<T, 'cibil
   return rest;
 }
 
+/** Client as sent to the app: no CIBIL columns, no storage path; has_photo / photo_version instead. */
+function publicClient(row: Record<string, unknown>) {
+  const { photo_rel_path: photoPath, ...rest } = withoutCibil(row);
+  const p = typeof photoPath === 'string' ? photoPath : '';
+  return { ...rest, has_photo: p !== '', photo_version: p ? path.basename(p).replace(/\.[^.]+$/, '') : null };
+}
+
+const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+
+/** Recognises JPEG / PNG / WebP by their first bytes (the declared type is not trusted). */
+function photoKind(buf: Buffer): { ext: string; mime: string } | null {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: 'jpg', mime: 'image/jpeg' };
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { ext: 'png', mime: 'image/png' };
+  if (buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
+  return null;
+}
+
+/** Removes old profile photo files that no client row references any more (call after commit). */
+async function removeUnreferencedPhotos(relPaths: Array<string | null | undefined>): Promise<void> {
+  const db = await getDb();
+  for (const rel of [...new Set(relPaths.filter((p): p is string => Boolean(p)))]) {
+    try {
+      const refs = await db.query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM clients WHERE photo_rel_path = $1`, [rel]);
+      if (Number(refs.rows[0]?.n ?? 0) > 0) continue;
+      const abs = resolveUploadPath(rel);
+      if (abs && fs.existsSync(abs)) fs.unlinkSync(abs);
+    } catch (err) {
+      console.error('Could not remove old client photo:', (err as Error)?.message ?? 'unknown');
+    }
+  }
+}
+
 /** Loan row without the retired eligibility columns (kept in the database, not sent to the app). */
 function withoutRetiredLoanFields<T extends Record<string, unknown>>(row: T) {
   const { ltv_limit_percent: _l, cibil_score_at_disbursement: _c, policy_override: _p, override_reason: _o, ...rest } = row;
@@ -244,7 +276,7 @@ app.get('/api/bootstrap', async (req, res) => {
       const resolvedPan = normalizePan(c.pan_number || extractPanFromText(c.id_proof_ref));
 
       return {
-        ...withoutCibil(c as unknown as Record<string, unknown>),
+        ...publicClient(c as unknown as Record<string, unknown>),
         pan_number: resolvedPan,
         active_loans_count: activeLoans.length,
         total_loans_count: cLoans.length,
@@ -451,7 +483,7 @@ app.get('/api/clients/:id/ledger', async (req, res) => {
 
     res.json({
       client: {
-        ...withoutCibil(rawClient as unknown as Record<string, unknown>),
+        ...publicClient(rawClient as unknown as Record<string, unknown>),
         pan_number: resolvedPan,
       },
       loans: computedLoans,
@@ -492,7 +524,7 @@ app.post('/api/clients', async (req, res) => {
       );
       return result.rows[0] as Record<string, unknown>;
     });
-    res.status(201).json(withoutCibil(created));
+    res.status(201).json(publicClient(created));
   } catch (err) {
     sendError(res, err, 'Create client error', 'Failed to create client');
   }
@@ -543,7 +575,7 @@ app.put('/api/clients/:id', async (req, res) => {
        WHERE id = $8 RETURNING *`,
       [full_name, phone, email, address, resolvedPan, id_proof_ref, notes, clientId]
     );
-    res.json(withoutCibil(result.rows[0] as Record<string, unknown>));
+    res.json(publicClient(result.rows[0] as Record<string, unknown>));
   } catch (err) {
     sendError(res, err, 'Update client error', 'Failed to update client');
   }
@@ -564,13 +596,88 @@ app.delete('/api/clients/:id', async (req, res) => {
         `SELECT storage_rel_path FROM loan_documents WHERE client_id = $1`,
         [clientId]
       );
+      const photo = await tx.query<{ photo_rel_path: string }>(`SELECT photo_rel_path FROM clients WHERE id = $1`, [clientId]);
       await tx.query(`DELETE FROM clients WHERE id = $1`, [clientId]);
-      return docs.rows.map((d) => d.storage_rel_path);
+      return { docs: docs.rows.map((d) => d.storage_rel_path), photo: photo.rows[0]?.photo_rel_path };
     });
-    await removeUnreferencedFiles(paths);
+    await removeUnreferencedFiles(paths.docs);
+    await removeUnreferencedPhotos([paths.photo]);
     res.json({ ok: true });
   } catch (err) {
     sendError(res, err, 'Delete client error', 'Failed to delete client');
+  }
+});
+
+// ==================== CLIENT PROFILE PHOTO ====================
+
+/** Saves or replaces the client's profile photo (JPEG / PNG / WebP, up to 5 MB). */
+app.put('/api/clients/:id/photo', async (req, res) => {
+  let writtenAbs: string | null = null;
+  try {
+    const clientId = positiveId(req.params.id);
+    if (!clientId) throw new HttpError(404, 'Client not found');
+    const raw = req.body?.data_base64;
+    if (typeof raw !== 'string' || raw.length === 0) throw new HttpError(400, 'Photo data is missing.');
+    const buf = Buffer.from(raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw, 'base64');
+    if (buf.byteLength === 0) throw new HttpError(400, 'The photo is empty.');
+    if (buf.byteLength > PHOTO_MAX_BYTES) throw new HttpError(400, 'The photo must be 5 MB or smaller.');
+    const kind = photoKind(buf);
+    if (!kind) throw new HttpError(400, 'Please use a JPG, PNG or WebP photo.');
+
+    const result = await writeTransaction(async (tx) => {
+      const c = await tx.query<{ code: string; photo_rel_path: string }>(`SELECT code, photo_rel_path FROM clients WHERE id = $1`, [clientId]);
+      if (c.rows.length === 0) throw new HttpError(404, 'Client not found');
+      const folder = `client-photos/${c.rows[0].code.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      fs.mkdirSync(path.join(uploadsDir, folder), { recursive: true });
+      const rel = `${folder}/${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${kind.ext}`;
+      writtenAbs = path.join(uploadsDir, rel);
+      fs.writeFileSync(writtenAbs, buf, { flag: 'wx' });
+      await tx.query(`UPDATE clients SET photo_rel_path = $1 WHERE id = $2`, [rel, clientId]);
+      return { rel, old: c.rows[0].photo_rel_path };
+    });
+    writtenAbs = null; // committed: keep the new file
+    await removeUnreferencedPhotos([result.old]);
+    res.json({ ok: true, photo_version: path.basename(result.rel).replace(/\.[^.]+$/, '') });
+  } catch (err) {
+    if (writtenAbs) {
+      try { fs.unlinkSync(writtenAbs); } catch { /* ignore */ }
+    }
+    sendError(res, err, 'Client photo upload error', 'Failed to save the photo');
+  }
+});
+
+app.get('/api/clients/:id/photo', async (req, res) => {
+  try {
+    const clientId = positiveId(req.params.id);
+    const db = await getDb();
+    const r = clientId ? await db.query<{ photo_rel_path: string }>(`SELECT photo_rel_path FROM clients WHERE id = $1`, [clientId]) : { rows: [] };
+    const rel = r.rows[0]?.photo_rel_path;
+    const abs = rel ? resolveUploadPath(rel) : null;
+    if (!abs || !fs.existsSync(abs)) throw new HttpError(404, 'No photo for this client');
+    const ext = path.extname(abs).toLowerCase();
+    res.setHeader('Content-Type', ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(fs.readFileSync(abs));
+  } catch (err) {
+    sendError(res, err, 'Client photo read error', 'Failed to load the photo');
+  }
+});
+
+app.delete('/api/clients/:id/photo', async (req, res) => {
+  try {
+    const clientId = positiveId(req.params.id);
+    if (!clientId) throw new HttpError(404, 'Client not found');
+    const old = await writeTransaction(async (tx) => {
+      const c = await tx.query<{ photo_rel_path: string }>(`SELECT photo_rel_path FROM clients WHERE id = $1`, [clientId]);
+      if (c.rows.length === 0) throw new HttpError(404, 'Client not found');
+      await tx.query(`UPDATE clients SET photo_rel_path = '' WHERE id = $1`, [clientId]);
+      return c.rows[0].photo_rel_path;
+    });
+    await removeUnreferencedPhotos([old]);
+    res.json({ ok: true });
+  } catch (err) {
+    sendError(res, err, 'Client photo delete error', 'Failed to remove the photo');
   }
 });
 

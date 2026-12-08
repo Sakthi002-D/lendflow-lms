@@ -245,6 +245,8 @@ const SCHEMA_SQL = `
   ALTER TABLE clients ADD COLUMN IF NOT EXISTS cibil_band TEXT DEFAULT '';
   ALTER TABLE clients ADD COLUMN IF NOT EXISTS cibil_report_json TEXT DEFAULT '';
   ALTER TABLE clients ADD COLUMN IF NOT EXISTS cibil_checked_at TEXT DEFAULT '';
+  -- Client profile photo (path under uploads/, '' = no photo). See migrations/004_client_photo.sql.
+  ALTER TABLE clients ADD COLUMN IF NOT EXISTS photo_rel_path TEXT NOT NULL DEFAULT '';
 
   ALTER TABLE loans ADD COLUMN IF NOT EXISTS loan_category TEXT NOT NULL DEFAULT 'UNSECURED';
   ALTER TABLE loans ADD COLUMN IF NOT EXISTS asset_type TEXT DEFAULT 'NONE';

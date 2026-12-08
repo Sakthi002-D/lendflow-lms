@@ -201,6 +201,12 @@ export const api = {
     }),
   getLoanHistory: (loanId: number) => request<LoanChangeLogItem[]>(`/api/loans/${loanId}/history`),
 
+  /** Saves (or replaces) a client's profile photo. data_base64 is a data: URL or plain base64. */
+  uploadClientPhoto: (clientId: number, payload: { mime_type: string; data_base64: string }) =>
+    request<{ ok: boolean; photo_version: string }>(`/api/clients/${clientId}/photo`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteClientPhoto: (clientId: number) =>
+    request<{ ok: boolean }>(`/api/clients/${clientId}/photo`, { method: 'DELETE' }),
+
   reminderAction: (payload: {
     reminder_key?: string;
     keys?: string[];
@@ -227,6 +233,13 @@ export async function fetchDocumentBlob(docId: number): Promise<Blob> {
     }
     throw new Error(msg);
   }
+  return res.blob();
+}
+
+/** Downloads a client's profile photo with the Bearer token. */
+export async function fetchClientPhotoBlob(clientId: number): Promise<Blob> {
+  const res = await authFetch(`/api/clients/${clientId}/photo`);
+  if (!res.ok) throw new Error(`Could not load the photo (${res.status})`);
   return res.blob();
 }
 

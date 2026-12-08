@@ -87,6 +87,9 @@ import { MoreView } from './components/MoreView';
 import { EmptyState } from './components/EmptyState';
 import { LoansList } from './components/LoansList';
 import { EditLoanModal } from './components/EditLoanModal';
+import { CameraCapture } from './components/CameraCapture';
+import { AvatarPhoto, ProfilePhoto } from './components/ClientPhoto';
+import { CollateralAttachments } from './components/CollateralAttachments';
 
 type NavTab = 'dashboard' | 'clients' | 'loans' | 'reminders' | 'settings';
 
@@ -307,6 +310,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
   const [loanNotes, setLoanNotes] = useState<string>('');
   const [newLoanScans, setNewLoanScans] = useState<ProcessedScanPayload[]>([]);
   const [newLoanDocCat, setNewLoanDocCat] = useState<string>('PROMISSORY_NOTE');
+  const [newLoanCameraOpen, setNewLoanCameraOpen] = useState(false);
 
   const openNewLoanModal = (clientId?: number) => {
     setClientPageOpen(false);
@@ -1302,6 +1306,14 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                     </div>
                   </div>
                 )}
+
+                <CollateralAttachments
+                  assetType={loanAssetType}
+                  items={newLoanScans}
+                  onAdd={(items) => setNewLoanScans((prev) => [...prev, ...items])}
+                  onRemove={(id) => setNewLoanScans((prev) => prev.filter((p) => p.id !== id))}
+                  pushToast={pushToast}
+                />
               </div>
             )}
           </div>
@@ -1418,31 +1430,28 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
               </div>
 
               <div className="flex items-center gap-2">
-                <div>
-                  <input
-                    id="new-loan-camera-scan"
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={async (e) => {
-                      if (!e.target.files?.length) return;
-                      const item = await processScannedFile(
-                        e.target.files[0],
-                        'ENHANCED_SCAN',
-                        newLoanDocCat
-                      );
+                <button
+                  type="button"
+                  onClick={() => setNewLoanCameraOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                >
+                  <Camera className="w-3.5 h-3.5" /> Camera Scan
+                </button>
+                <CameraCapture
+                  open={newLoanCameraOpen}
+                  title="Scan document"
+                  hint="Fit the whole page inside the frame, then tap the button"
+                  documentGuide
+                  onClose={() => setNewLoanCameraOpen(false)}
+                  onCapture={async (file) => {
+                    try {
+                      const item = await processScannedFile(file, 'ENHANCED_SCAN', newLoanDocCat);
                       setNewLoanScans((prev) => [...prev, item]);
-                      e.target.value = '';
-                    }}
-                    className="visually-hidden"
-                  />
-                  <label
-                    htmlFor="new-loan-camera-scan"
-                    className="lf-file-trigger inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5" /> Camera Scan
-                  </label>
-                </div>
+                    } catch (err: any) {
+                      pushToast(err?.message || 'Could not process the photo', 'error');
+                    }
+                  }}
+                />
 
                 <div>
                   <input
@@ -1715,6 +1724,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                             <div className="flex items-center gap-3">
                               <span className="lf-avatar">
                                 {c.full_name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] || '').join('').toUpperCase() || 'CL'}
+                                {c.has_photo && <AvatarPhoto clientId={c.id} version={c.photo_version} />}
                                 {/* Status dot: overdue / active / settled */}
                                 <span
                                   aria-hidden
@@ -1933,9 +1943,15 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                       <>
                         <div className="lf-card p-5 sm:p-6">
                           <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                            <div aria-hidden className="lf-avatar h-14 w-14 text-lg ring-4 ring-[#FFBB00]/25">
-                              {initials || '?'}
-                            </div>
+                            <ProfilePhoto
+                              clientId={c.id}
+                              clientName={c.full_name}
+                              initials={initials}
+                              hasPhoto={Boolean(c.has_photo)}
+                              version={c.photo_version}
+                              onChanged={refreshData}
+                              pushToast={pushToast}
+                            />
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
                                 <h2 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{c.full_name}</h2>

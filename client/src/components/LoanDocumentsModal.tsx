@@ -22,6 +22,7 @@ import {
   shareLoanDocument,
 } from '../scanUtils';
 import { ModalDialog } from './ModalDialog';
+import { CameraCapture } from './CameraCapture';
 
 export const DOC_CATEGORIES = [
   { value: 'PROMISSORY_NOTE', label: 'Promissory Note' },
@@ -29,6 +30,8 @@ export const DOC_CATEGORIES = [
   { value: 'AGREEMENT', label: 'Stamp Agreement' },
   { value: 'ID_PROOF', label: 'ID / KYC Proof' },
   { value: 'COLLATERAL', label: 'Collateral / Other' },
+  { value: 'ASSET_PHOTO', label: 'Collateral photo' },
+  { value: 'ASSET_DOCUMENT', label: 'Collateral document' },
 ];
 
 export function formatCategoryLabel(cat: string): string {
@@ -48,7 +51,6 @@ export const LoanDocumentsModal: React.FC<LoanDocumentsModalProps> = ({
   onChanged,
   pushToast,
 }) => {
-  const cameraInputId = useId();
   const fileInputId = useId();
 
   const [docs, setDocs] = useState<LoanDocumentItem[]>([]);
@@ -59,6 +61,7 @@ export const LoanDocumentsModal: React.FC<LoanDocumentsModalProps> = ({
   const [stagedFiles, setStagedFiles] = useState<ProcessedScanPayload[]>([]);
   const [docNotes, setDocNotes] = useState('');
   const [processing, setProcessing] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
 
@@ -307,25 +310,21 @@ export const LoanDocumentsModal: React.FC<LoanDocumentsModalProps> = ({
 
                 <div className="flex items-center gap-2 flex-wrap justify-center">
                   {/* Android / Mobile Rear Camera Capture */}
-                  <div>
-                    <input
-                      id={cameraInputId}
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      onChange={(e) => {
-                        handleFilesPicked(e.target.files);
-                        e.target.value = '';
-                      }}
-                      className="visually-hidden"
-                    />
-                    <label
-                      htmlFor={cameraInputId}
-                      className="lf-file-trigger inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shadow-sm"
-                    >
-                      <Camera className="w-4 h-4" /> Scan with Camera
-                    </label>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCameraOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm"
+                  >
+                    <Camera className="w-4 h-4" /> Scan with Camera
+                  </button>
+                  <CameraCapture
+                    open={cameraOpen}
+                    title="Scan document"
+                    hint="Fit the whole page inside the frame, then tap the button"
+                    documentGuide
+                    onClose={() => setCameraOpen(false)}
+                    onCapture={(file) => handleFilesPicked([file])}
+                  />
 
                   {/* Multi-file PDF / Image Picker */}
                   <div>

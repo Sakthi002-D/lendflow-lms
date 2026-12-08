@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AvatarPhoto } from './ClientPhoto';
 import {
   ArrowRight,
   BellOff,
@@ -160,6 +161,7 @@ function ClientRow({
       >
         <span className="lf-avatar">
           {initials}
+          {client.has_photo && <AvatarPhoto clientId={client.id} version={client.photo_version} />}
           {client.has_overdue && (
             <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-white dark:ring-slate-900">
               <span className="sr-only">Has overdue payments</span>

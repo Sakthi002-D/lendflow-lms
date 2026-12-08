@@ -89,6 +89,10 @@ import { LoansList } from './components/LoansList';
 import { EditLoanModal } from './components/EditLoanModal';
 import { CameraCapture } from './components/CameraCapture';
 import { AvatarPhoto, ProfilePhoto } from './components/ClientPhoto';
+import { WhatsAppButton } from './components/WhatsAppButton';
+import { GlobalSearch } from './components/GlobalSearch';
+import { clientChecks, clientMessage } from './contact';
+import { ClientContactFields } from './components/ClientContactFields';
 import { CollateralAttachments } from './components/CollateralAttachments';
 
 type NavTab = 'dashboard' | 'clients' | 'loans' | 'reminders' | 'settings';
@@ -99,9 +103,11 @@ interface ClientEditorFormProps {
   submitting: boolean;
   onSubmit: React.FormEventHandler<HTMLFormElement>;
   onCancel: () => void;
+  clients: ClientSummary[];
+  onOpenClient: (id: number) => void;
 }
 
-const ClientEditorForm: React.FC<ClientEditorFormProps> = ({ editingClient, prefill, submitting, onSubmit, onCancel }) => (
+const ClientEditorForm: React.FC<ClientEditorFormProps> = ({ editingClient, prefill, submitting, onSubmit, onCancel, clients, onOpenClient }) => (
   <form onSubmit={onSubmit} method="POST" action="/api/clients">
     <div className="lf-field">
       <label htmlFor="client-name" className="lf-label">Client Full Name *</label>
@@ -109,18 +115,13 @@ const ClientEditorForm: React.FC<ClientEditorFormProps> = ({ editingClient, pref
       <div className="lf-error-msg">Please enter the client&apos;s full name.</div>
     </div>
 
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div className="lf-field">
-        <label htmlFor="client-phone" className="lf-label">Mobile / Phone Number *</label>
-        <input id="client-phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" required defaultValue={editingClient?.phone || ''} className="lf-input" />
-        <div className="lf-error-msg">Phone number is required.</div>
-      </div>
-      <div className="lf-field">
-        <label htmlFor="client-pan" className="lf-label">PAN number</label>
-        <input id="client-pan" name="pan_number" type="text" maxLength={10} pattern="^[A-Za-z]{5}[0-9]{4}[A-Za-z]{1}$" defaultValue={editingClient?.pan_number || prefill?.pan || ''} placeholder="ABCPS4412K" autoCorrect="off" autoCapitalize="characters" spellCheck={false} className="lf-input font-mono uppercase" />
-        <div className="lf-error-msg">Enter a valid 10-character Indian PAN (e.g. ABCPS4412K).</div>
-      </div>
-    </div>
+    <ClientContactFields
+      initialPhone={editingClient?.phone || ''}
+      initialPan={editingClient?.pan_number || prefill?.pan || ''}
+      clients={clients}
+      editingId={editingClient?.id}
+      onOpenClient={onOpenClient}
+    />
 
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div className="lf-field">
@@ -461,6 +462,16 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
       id_proof_ref: String(fd.get('id_proof_ref') || ''),
       notes: String(fd.get('notes') || ''),
     };
+    // Format and duplicate checks (the fields already show the reason inline).
+    const form = e.currentTarget;
+    const saveAnyway = form.dataset.saveAnyway === '1';
+    delete form.dataset.saveAnyway;
+    const chk = clientChecks(payload.phone, payload.pan_number, data?.clients || [], editingClient?.id);
+    if (chk.phoneError || chk.panError || chk.panOwner) return;
+    if (chk.phoneOwner && !saveAnyway) {
+      document.getElementById('client-phone-dup')?.focus();
+      return;
+    }
     setSubmitting(true);
     try {
       if (editingClient) {
@@ -807,6 +818,14 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
     }
   };
 
+  // Open another client's page from the client form (duplicate PAN / phone links).
+  const openExistingClient = (id: number) => {
+    setEditingClient(null);
+    setPrefillNewClientPan(null);
+    handleNavSelect('clients');
+    loadClientDetail(id);
+  };
+
   const openClientPage = (client: ClientSummary | null = null, prefill: { pan: string; name: string } | null = null) => {
     setEditingClient(client);
     setPrefillNewClientPan(prefill);
@@ -988,6 +1007,12 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
           </div>
 
           <div className="flex items-center gap-2">
+            <GlobalSearch
+              clients={data.clients}
+              loans={data.loans}
+              onOpenClient={(id) => { handleNavSelect('clients'); loadClientDetail(id); }}
+              onOpenLoan={setScheduleLoan}
+            />
             <button
               type="button"
               onClick={() => openNewLoanModal()}
@@ -1608,6 +1633,8 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   submitting={submitting}
                   onSubmit={handleSaveClient}
                   onCancel={() => { setClientPageOpen(false); setEditingClient(null); setPrefillNewClientPan(null); }}
+                  clients={data.clients}
+                  onOpenClient={openExistingClient}
                 />
               </div>
             </section>
@@ -1958,6 +1985,10 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                                 <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-500 dark:bg-white/5 dark:text-slate-400">
                                   {c.code}
                                 </span>
+                                <WhatsAppButton
+                                  phone={c.phone}
+                                  message={clientMessage(c.full_name, clientLedgerData.loans, data.settings.business_name || 'us')}
+                                />
                               </div>
                               <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-slate-500 dark:text-slate-400">
                                 {c.phone && (
@@ -2304,6 +2335,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   onDocs={setDocsModalLoan}
                   onTopUp={setTopUpLoan}
                   onEdit={setEditLoan}
+                  business={data.settings.business_name || 'us'}
                   onOpenClient={(id) => {
                     setActiveTab('clients');
                     loadClientDetail(id);
@@ -2534,44 +2566,15 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
             <div className="lf-error-msg">Please enter the client&apos;s full name.</div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="lf-field">
-              <label htmlFor="client-phone" className="lf-label">
-                Mobile / Phone Number *
-              </label>
-              <input
-                id="client-phone"
-                name="phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                required
-                defaultValue={editingClient?.phone || ''}
-                className="lf-input"
-              />
-              <div className="lf-error-msg">Phone number is required.</div>
-            </div>
-
-            <div className="lf-field">
-              <label htmlFor="client-pan" className="lf-label">
-                PAN number
-              </label>
-              <input
-                id="client-pan"
-                name="pan_number"
-                type="text"
-                maxLength={10}
-                pattern="^[A-Za-z]{5}[0-9]{4}[A-Za-z]{1}$"
-                defaultValue={editingClient?.pan_number || prefillNewClientPan?.pan || ''}
-                placeholder="ABCPS4412K"
-                autoCorrect="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-                className="lf-input font-mono uppercase"
-              />
-              <div className="lf-error-msg">Enter a valid 10-character Indian PAN (e.g. ABCPS4412K).</div>
-            </div>
-          </div>
+          <ClientContactFields
+            key={`${editingClient?.id ?? 'new'}-${clientModalOpen}`}
+            initialPhone={editingClient?.phone || ''}
+            initialPan={editingClient?.pan_number || prefillNewClientPan?.pan || ''}
+            clients={data.clients}
+            editingId={editingClient?.id}
+            onOpenClient={openExistingClient}
+            gridClass="grid grid-cols-1 sm:grid-cols-2 gap-3"
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="lf-field">

@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AvatarPhoto } from './ClientPhoto';
+import { WhatsAppButton } from './WhatsAppButton';
+import { reminderItemMessage } from '../contact';
 import {
   ArrowRight,
   BellOff,
@@ -77,12 +79,14 @@ function DueRow({
   rem,
   loan,
   currency,
+  business,
   onCollect,
   onSnooze,
 }: {
   rem: ReminderItem;
   loan?: ComputedLoan;
   currency: string;
+  business: string;
   onCollect: (loan: ComputedLoan) => void;
   onSnooze: (reminder: ReminderItem) => void;
 }) {
@@ -126,6 +130,8 @@ function DueRow({
           Collect
         </button>
       )}
+      {/* Icon-only here so the row still fits on a 360px screen */}
+      <WhatsAppButton phone={rem.client_phone} message={reminderItemMessage(rem, business)} iconOnly className="h-8 w-8 !px-0" />
       <button
         type="button"
         onClick={() => onSnooze(rem)}
@@ -229,6 +235,7 @@ export const Home: React.FC<HomeProps> = ({
       rem={rem}
       loan={loansMap.get(rem.loan_id)}
       currency={currency}
+      business={data.settings.business_name || 'us'}
       onCollect={onCollect}
       onSnooze={onSnooze}
     />

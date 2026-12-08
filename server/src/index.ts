@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Temporal } from 'temporal-polyfill';
 import crypto from 'node:crypto';
 import { getDb, clearAllPortfolioData, seedSamplePortfolio, uploadsDir } from './db.js';
+import type { Db } from './db.js';
 import {
   HttpError,
   assertPrincipalTimeline,
@@ -31,7 +32,12 @@ import {
   buildLedgerForLoans,
   buildReminders,
   getTodayPlainDate,
+  interestPayableOn,
+  liveTransactions,
+  principalFromTransactions,
   round2,
+  settledState,
+  settlementQuote,
 } from './engine.js';
 import { LoanCategory, SECURITY_ASSET_TYPES, SecurityAssetType, normalizePan, validatePan } from './pan.js';
 import { applyLoanEdit, fieldLabel, previewLoanEdit } from './loan-edit.js';
@@ -385,13 +391,13 @@ app.get('/api/bootstrap', async (req, res) => {
         due_today_loans_count: activeLoans.filter((l) => l.health_status === 'DUE_TODAY').length,
         // Money actually received (REPAYMENT entries only; waivers are not collections).
         total_collected: round2(
-          txRes.rows.filter((t) => t.tx_type === 'REPAYMENT').reduce((s, t) => s + Number(t.total_amount), 0)
+          liveTransactions(txRes.rows).filter((t) => t.tx_type === 'REPAYMENT').reduce((s, t) => s + Number(t.total_amount), 0)
         ),
         total_principal_repaid: round2(
-          txRes.rows.filter((t) => t.tx_type === 'REPAYMENT').reduce((s, t) => s + Number(t.principal_component), 0)
+          liveTransactions(txRes.rows).filter((t) => t.tx_type === 'REPAYMENT').reduce((s, t) => s + Number(t.principal_component), 0)
         ),
         total_waived: round2(
-          txRes.rows.filter((t) => t.tx_type === 'WAIVER').reduce((s, t) => s + Number(t.total_amount), 0)
+          liveTransactions(txRes.rows).filter((t) => t.tx_type === 'WAIVER').reduce((s, t) => s + Number(t.total_amount), 0)
         ),
         // Reminder-based counts (used by the Reminders tab filters).
         overdue_count: activeReminders.filter((r) => r.category === 'OVERDUE').length,
@@ -711,6 +717,10 @@ app.post('/api/loans', async (req, res) => {
       res.status(400).json({ error: 'Monthly interest rate must be between 0 and 100%.' });
       return;
     }
+    if (Temporal.PlainDate.compare(parsedDisb, getTodayPlainDate()) > 0) {
+      res.status(400).json({ error: `Loan date cannot be in the future (today is ${getTodayPlainDate().toString()}).` });
+      return;
+    }
     if (maturityRaw && (!maturity || Temporal.PlainDate.compare(maturity, parsedDisb) < 0)) {
       res.status(400).json({ error: 'Maturity date must be a valid date on or after the disbursement date.' });
       return;
@@ -919,7 +929,6 @@ app.post('/api/loans/:id/payment', async (req, res) => {
     const payment_mode = text(body.payment_mode, 40) || 'UPI';
     const reference_no = text(body.reference_no, 200);
     const notes = text(body.notes);
-    const closeLoan = body.close_loan === true;
     const allowDuplicate = body.allow_duplicate === true;
 
     if (!loanId) {
@@ -935,11 +944,28 @@ app.post('/api/loans/:id/payment', async (req, res) => {
       res.status(400).json({ error: 'Payment date and a positive interest or principal amount are required.' });
       return;
     }
+    const today = getTodayPlainDate();
+    if (Temporal.PlainDate.compare(parsedDate, today) > 0) {
+      res.status(400).json({ error: `Payment date cannot be in the future (today is ${today.toString()}).` });
+      return;
+    }
+    if (body.close_loan === true) {
+      // Loans close by themselves once principal and interest are settled (or interest is waived).
+      res.status(400).json({ error: 'A loan cannot be closed by hand. Use Settle loan, which records the final payment and any waiver.' });
+      return;
+    }
+    if (txType === 'WAIVER' && (prinAmt > 0 || !notes)) {
+      res.status(400).json({ error: 'A waiver is for interest only and needs a reason in the notes.' });
+      return;
+    }
 
     const created = await writeTransaction(async (tx) => {
       const loanRes = await tx.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId]);
       if (loanRes.rows.length === 0) throw new HttpError(404, 'Loan not found');
       const loan = loanRes.rows[0];
+      if (loan.status === 'CLOSED') {
+        throw new HttpError(409, `${loan.loan_code} is closed. To correct it, reverse its closing receipt first.`);
+      }
       if (parsedDate.toString() < loan.disbursement_date) {
         throw new HttpError(400, `Payment date cannot be before the loan's disbursement date (${loan.disbursement_date}).`);
       }
@@ -958,6 +984,19 @@ app.post('/api/loans/:id/payment', async (req, res) => {
       // Principal can never go below zero at any point in time (handles back-dated payments).
       if (prinAmt > 0) await assertPrincipalTimeline(tx, loanId, parsedDate.toString(), -prinAmt);
 
+      // Interest may not exceed what is payable up to this date (no silent advance credit).
+      if (intAmt > 0) {
+        const loanTxs = (await tx.query<TransactionRow>(`SELECT * FROM transactions WHERE loan_id = $1 AND reversed_at = ''`, [loanId])).rows;
+        const payable = interestPayableOn(loan, loanTxs, parsedDate.toString(), prinAmt, today);
+        if (intAmt > payable + 0.009) {
+          throw new HttpError(
+            400,
+            `Interest of ${intAmt.toLocaleString('en-IN')} is more than the interest payable up to ${parsedDate.toString()} (${payable.toLocaleString('en-IN')}).`,
+            { code: 'INTEREST_TOO_HIGH', interest_payable: payable }
+          );
+        }
+      }
+
       const receiptNo = await generateNextCode(tx, `RCP-${parsedDate.year}-`, 'transactions', 'receipt_no', 4, 1);
       const txInsert = await tx.query<{ id: number }>(
         `INSERT INTO transactions (
@@ -968,12 +1007,8 @@ app.post('/api/loans/:id/payment', async (req, res) => {
         [receiptNo, loanId, loan.client_id, txType, parsedDate.toString(), totalAmt, intAmt, prinAmt, payment_mode, reference_no, notes]
       );
 
-      // Balances in date order; closes the loan when principal reaches 0 (unchanged rule).
+      // Balances in date order; closes the loan only when principal AND interest are settled.
       await recalculateLoanPrincipalState(tx, loanId);
-      if (closeLoan) {
-        // Unchanged for now: explicit close keeps the previous behaviour (reworked in a later stage).
-        await tx.query(`UPDATE loans SET status = 'CLOSED', closed_date = $1 WHERE id = $2`, [parsedDate.toString(), loanId]);
-      }
       return (await tx.query(`SELECT * FROM transactions WHERE id = $1`, [txInsert.rows[0].id])).rows[0];
     });
 
@@ -1000,6 +1035,10 @@ app.post('/api/loans/:id/topup', async (req, res) => {
     }
     if (!(topupAmt !== null && topupAmt > 0) || !parsedDate) {
       res.status(400).json({ error: 'Valid top-up amount and date are required.' });
+      return;
+    }
+    if (Temporal.PlainDate.compare(parsedDate, getTodayPlainDate()) > 0) {
+      res.status(400).json({ error: `Top-up date cannot be in the future (today is ${getTodayPlainDate().toString()}).` });
       return;
     }
 
@@ -1042,43 +1081,204 @@ app.post('/api/loans/:id/topup', async (req, res) => {
   }
 });
 
-app.delete('/api/transactions/:id', async (req, res) => {
+// ---------------------------------------------------------------------------
+// Receipt reversal: a receipt is never deleted. It stays on record (number, date, amounts) and is
+// marked reversed with when, by whom and why; every calculation then ignores it.
+// ---------------------------------------------------------------------------
+
+app.delete('/api/transactions/:id', (_req, res) => {
+  res.status(405).json({ error: 'Receipts cannot be deleted. Reverse the receipt instead (a reason is required).' });
+});
+
+async function checkReversal(db: Db, txId: number) {
+  const row = (await db.query<TransactionRow>(`SELECT * FROM transactions WHERE id = $1`, [txId])).rows[0];
+  if (!row) throw new HttpError(404, 'Receipt not found');
+  if (row.reversed_at) throw new HttpError(409, `${row.receipt_no} was already reversed.`);
+  if (row.tx_type === 'DISBURSEMENT') {
+    throw new HttpError(400, 'The loan disbursement cannot be reversed. Use Edit loan to correct its amount or date.');
+  }
+  const loan = (await db.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [row.loan_id])).rows[0];
+  const live = (await db.query<TransactionRow>(
+    `SELECT * FROM transactions WHERE loan_id = $1 AND reversed_at = '' ORDER BY tx_date ASC, id ASC`,
+    [row.loan_id]
+  )).rows;
+  const remaining = live.filter((t) => t.id !== txId);
+  // Without this receipt the principal must never go below zero (e.g. a top-up later repayments used).
+  let running = 0;
+  for (const t of remaining) {
+    const p = Number(t.principal_component);
+    running = round2(running + (t.tx_type === 'DISBURSEMENT' || t.tx_type === 'TOP_UP' ? p : -p));
+    if (running < -0.009) {
+      throw new HttpError(400, `${row.receipt_no} cannot be reversed: the principal repayment on ${t.tx_date} depends on it. Reverse that repayment first.`);
+    }
+  }
+  return { row, loan, live, remaining };
+}
+
+function reversalPreview(c: Awaited<ReturnType<typeof checkReversal>>, today: Temporal.PlainDate) {
+  const pick = (m: ReturnType<typeof computeLoanMetrics>) => ({
+    status: m.status,
+    principal_outstanding: m.principal_outstanding,
+    accrued_interest_unpaid: m.accrued_interest_unpaid,
+    total_outstanding: m.total_outstanding,
+    total_interest_paid: m.total_interest_paid,
+    next_due_date: m.next_due_date,
+    next_due_amount: m.next_due_amount,
+  });
+  const before = computeLoanMetrics(c.loan, c.live, today, 7);
+  const state = settledState(c.loan, c.remaining, today);
+  const loanAfter: LoanRow = {
+    ...c.loan,
+    status: state.status,
+    closed_date: state.closed_date,
+    principal_outstanding: principalFromTransactions(c.remaining).owed,
+    principal_disbursed: principalFromTransactions(c.remaining).lent,
+  };
+  const after = computeLoanMetrics(loanAfter, c.remaining, today, 7);
+  return {
+    receipt_no: c.row.receipt_no,
+    tx_type: c.row.tx_type,
+    tx_date: c.row.tx_date,
+    total_amount: Number(c.row.total_amount),
+    interest_component: Number(c.row.interest_component),
+    principal_component: Number(c.row.principal_component),
+    loan_code: c.loan.loan_code,
+    before: pick(before),
+    after: pick(after),
+    reopens_loan: before.status === 'CLOSED' && after.status === 'ACTIVE',
+  };
+}
+
+/** Shows what reversing a receipt would change, without saving anything. */
+app.post('/api/transactions/:id/reverse-preview', async (req, res) => {
   try {
     const txId = positiveId(req.params.id);
-    if (!txId) {
-      res.status(404).json({ error: 'Transaction not found' });
-      return;
-    }
-    await writeTransaction(async (tx) => {
-      const txRes = await tx.query<TransactionRow>(`SELECT * FROM transactions WHERE id = $1`, [txId]);
-      if (txRes.rows.length === 0) throw new HttpError(404, 'Transaction not found');
-      const row = txRes.rows[0];
-      if (row.tx_type === 'DISBURSEMENT') {
-        throw new HttpError(400, 'Initial loan disbursement cannot be deleted individually; delete the loan instead.');
-      }
-      // Deleting a top-up must not leave a later repayment larger than the principal at that time.
-      if (row.tx_type === 'TOP_UP') {
-        await tx.query(`DELETE FROM transactions WHERE id = $1`, [txId]);
-        const later = await tx.query<TransactionRow>(
-          `SELECT tx_type, tx_date, principal_component FROM transactions WHERE loan_id = $1 ORDER BY tx_date ASC, id ASC`,
-          [row.loan_id]
-        );
-        let running = 0;
-        for (const t of later.rows) {
-          const p = Number(t.principal_component);
-          running = round2(running + (t.tx_type === 'DISBURSEMENT' || t.tx_type === 'TOP_UP' ? p : -p));
-          if (running < -0.009) {
-            throw new HttpError(400, 'This top-up cannot be deleted: later principal repayments depend on it. Delete those repayments first.');
-          }
-        }
-      } else {
-        await tx.query(`DELETE FROM transactions WHERE id = $1`, [txId]);
-      }
-      await recalculateLoanPrincipalState(tx, row.loan_id);
-    });
-    res.json({ ok: true });
+    if (!txId) throw new HttpError(404, 'Receipt not found');
+    const db = await getDb();
+    res.json(reversalPreview(await checkReversal(db, txId), getTodayPlainDate()));
   } catch (err) {
-    sendError(res, err, 'Delete transaction error', 'Failed to delete transaction');
+    sendError(res, err, 'Reverse preview error', 'Failed to preview the reversal');
+  }
+});
+
+/** Reverses a receipt. Needs a reason and confirm: true; otherwise 409 CONFIRM_REQUIRED with the preview. */
+app.post('/api/transactions/:id/reverse', async (req, res) => {
+  try {
+    const txId = positiveId(req.params.id);
+    if (!txId) throw new HttpError(404, 'Receipt not found');
+    const reason = text(req.body?.reason, 500);
+    if (!reason) throw new HttpError(400, 'Give a reason for reversing this receipt.');
+    const today = getTodayPlainDate();
+    const by = String((res.locals.user as { username?: string } | undefined)?.username || '');
+    const result = await writeTransaction(async (tx) => {
+      const c = await checkReversal(tx, txId);
+      const preview = reversalPreview(c, today);
+      if (req.body?.confirm !== true) {
+        throw new HttpError(409, 'Review the effect of this reversal and confirm.', { code: 'CONFIRM_REQUIRED', preview });
+      }
+      await tx.query(
+        `UPDATE transactions SET reversed_at = $1, reversed_by = $2, reversal_reason = $3 WHERE id = $4 AND reversed_at = ''`,
+        [new Date().toISOString(), by, reason, txId]
+      );
+      await recalculateLoanPrincipalState(tx, c.loan.id);
+      const row = (await tx.query(`SELECT * FROM transactions WHERE id = $1`, [txId])).rows[0];
+      const loan = (await tx.query<LoanRow>(`SELECT status, principal_outstanding FROM loans WHERE id = $1`, [c.loan.id])).rows[0];
+      return { transaction: row, loan_status: loan.status, preview };
+    });
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 'Reverse receipt error', 'Failed to reverse the receipt');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Settlement: close a loan by paying all principal + interest up to the settlement day
+// (the running month charged by days). Unpaid interest can only be dropped by an explicit waiver.
+// ---------------------------------------------------------------------------
+
+async function settlementContext(db: Db, loanId: number, dateRaw: unknown, today: Temporal.PlainDate) {
+  const loan = (await db.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId])).rows[0];
+  if (!loan) throw new HttpError(404, 'Loan not found');
+  if (loan.status === 'CLOSED') throw new HttpError(409, `${loan.loan_code} is already closed.`);
+  const date = dateRaw === undefined || dateRaw === '' ? today : parseIsoDate(dateRaw);
+  if (!date) throw new HttpError(400, 'Settlement date must be a valid date (YYYY-MM-DD).');
+  if (Temporal.PlainDate.compare(date, today) > 0) throw new HttpError(400, `Settlement date cannot be in the future (today is ${today.toString()}).`);
+  if (date.toString() < loan.disbursement_date) throw new HttpError(400, `Settlement date cannot be before the loan date (${loan.disbursement_date}).`);
+  const txs = (await db.query<TransactionRow>(
+    `SELECT * FROM transactions WHERE loan_id = $1 AND reversed_at = '' ORDER BY tx_date ASC, id ASC`,
+    [loanId]
+  )).rows;
+  const last = txs[txs.length - 1]?.tx_date || loan.disbursement_date;
+  if (date.toString() < last) throw new HttpError(400, `Settlement date cannot be before the last receipt (${last}).`);
+  return { loan, txs, quote: settlementQuote(loan, txs, date.toString(), today) };
+}
+
+app.get('/api/loans/:id/settlement-quote', async (req, res) => {
+  try {
+    const loanId = positiveId(req.params.id);
+    if (!loanId) throw new HttpError(404, 'Loan not found');
+    const db = await getDb();
+    res.json((await settlementContext(db, loanId, req.query.date, getTodayPlainDate())).quote);
+  } catch (err) {
+    sendError(res, err, 'Settlement quote error', 'Failed to work out the settlement amount');
+  }
+});
+
+app.post('/api/loans/:id/settle', async (req, res) => {
+  try {
+    const loanId = positiveId(req.params.id);
+    if (!loanId) throw new HttpError(404, 'Loan not found');
+    const body = req.body ?? {};
+    const waive = parseAmount(body.waive_interest, 0);
+    const waiverReason = text(body.waiver_reason, 500);
+    const expectedTotal = body.expected_total === undefined ? null : parseAmount(body.expected_total, null);
+    const payment_mode = text(body.payment_mode, 40) || 'CASH';
+    const reference_no = text(body.reference_no, 200);
+    const notes = text(body.notes);
+    if (waive === null) throw new HttpError(400, 'Waived interest must be a valid amount.');
+    if (waive > 0 && !waiverReason) throw new HttpError(400, 'Give a reason for waiving interest.');
+    const today = getTodayPlainDate();
+
+    const result = await writeTransaction(async (tx) => {
+      const { loan, quote } = await settlementContext(tx, loanId, body.date, today);
+      if (waive > quote.interest_due + 0.009) {
+        throw new HttpError(400, `The waiver (${waive}) is more than the interest due (${quote.interest_due}).`);
+      }
+      const interestCollected = round2(quote.interest_due - waive);
+      const collected = round2(quote.principal + interestCollected);
+      if (expectedTotal !== null && Math.abs(expectedTotal - collected) > 0.009) {
+        throw new HttpError(409, 'The settlement amount has changed. Refresh the quote and try again.', { code: 'QUOTE_CHANGED', quote });
+      }
+      const insert = async (type: 'REPAYMENT' | 'WAIVER', interest: number, principal: number, note: string) => {
+        const receiptNo = await generateNextCode(tx, `RCP-${quote.date.slice(0, 4)}-`, 'transactions', 'receipt_no', 4, 1);
+        const r = await tx.query<{ id: number }>(
+          `INSERT INTO transactions (
+            receipt_no, loan_id, client_id, tx_type, tx_date,
+            total_amount, interest_component, principal_component,
+            payment_mode, reference_no, balance_principal_after, notes
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11) RETURNING id`,
+          [receiptNo, loanId, loan.client_id, type, quote.date, round2(interest + principal), interest, principal,
+            type === 'WAIVER' ? 'WAIVER' : payment_mode, type === 'WAIVER' ? '' : reference_no, note]
+        );
+        return r.rows[0].id;
+      };
+      const ids: number[] = [];
+      if (collected > 0) ids.push(await insert('REPAYMENT', interestCollected, quote.principal, notes || 'Full settlement'));
+      if (waive > 0) ids.push(await insert('WAIVER', waive, 0, `Interest waived at settlement — ${waiverReason}`));
+      if (ids.length === 0) throw new HttpError(400, 'Nothing to settle.');
+
+      await recalculateLoanPrincipalState(tx, loanId);
+      const after = (await tx.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId])).rows[0];
+      if (after.status !== 'CLOSED') {
+        // Should never happen: the quote covers everything. Roll back rather than leave a half-settled loan.
+        throw new Error(`Settlement of ${loan.loan_code} did not close the loan.`);
+      }
+      const receipts = (await tx.query(`SELECT * FROM transactions WHERE id = ANY($1::int[]) ORDER BY id`, [ids])).rows;
+      return { loan_code: loan.loan_code, status: after.status, closed_date: after.closed_date, quote, receipts };
+    });
+    res.status(201).json(result);
+  } catch (err) {
+    sendError(res, err, 'Settlement error', 'Failed to settle the loan');
   }
 });
 

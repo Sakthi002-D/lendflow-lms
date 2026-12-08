@@ -66,7 +66,7 @@ import {
   getSession,
   logout,
   onSessionChange,
-  previewNextMonthlyDueDate,
+  previewFirstPeriod,
   setApiBaseUrl,
   withDuplicateConfirm,
 } from './api';
@@ -90,6 +90,7 @@ import { EditLoanModal } from './components/EditLoanModal';
 import { CameraCapture } from './components/CameraCapture';
 import { AvatarPhoto, ProfilePhoto } from './components/ClientPhoto';
 import { WhatsAppButton } from './components/WhatsAppButton';
+import { SettlementModal } from './components/SettlementModal';
 import { GlobalSearch } from './components/GlobalSearch';
 import { clientChecks, clientMessage } from './contact';
 import { ClientContactFields } from './components/ClientContactFields';
@@ -247,6 +248,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
   const [preselectedLoanClientId, setPreselectedLoanClientId] = useState<number | null>(null);
 
   const [paymentLoan, setPaymentLoan] = useState<ComputedLoan | null>(null);
+  const [settleLoan, setSettleLoan] = useState<ComputedLoan | null>(null);
   const [topUpLoan, setTopUpLoan] = useState<ComputedLoan | null>(null);
   const [scheduleLoan, setScheduleLoan] = useState<ComputedLoan | null>(null);
   const [editLoan, setEditLoan] = useState<ComputedLoan | null>(null);
@@ -518,22 +520,36 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
         notes: loanNotes,
       });
 
+      // The loan is saved at this point. A failed upload is reported, but the form closes so the
+      // loan is never submitted (and created) twice; missing files can be added from Documents.
+      let failedDocs = 0;
       for (const scan of newLoanScans) {
-        await api.uploadLoanDocument(createdLoan.id, {
-          doc_category: scan.doc_category,
-          title: scan.title,
-          file_name: scan.file_name,
-          mime_type: scan.mime_type,
-          data_base64: scan.data_base64,
-        });
+        try {
+          await api.uploadLoanDocument(createdLoan.id, {
+            doc_category: scan.doc_category,
+            title: scan.title,
+            file_name: scan.file_name,
+            mime_type: scan.mime_type,
+            data_base64: scan.data_base64,
+          });
+        } catch {
+          failedDocs += 1;
+        }
       }
 
       setLoanModalOpen(false);
-      pushToast(
-        newLoanScans.length > 0
-          ? `${loanCategory} Loan ${createdLoan.loan_code} disbursed with ${newLoanScans.length} scanned doc(s)!`
-          : `New ${loanCategory.toLowerCase()} loan ${createdLoan.loan_code} disbursed & ledger updated!`
-      );
+      if (failedDocs > 0) {
+        pushToast(
+          `Loan ${createdLoan.loan_code} was saved, but ${failedDocs} of ${newLoanScans.length} document(s) did not upload. Add them from the loan's Documents.`,
+          'error'
+        );
+      } else {
+        pushToast(
+          newLoanScans.length > 0
+            ? `${loanCategory} Loan ${createdLoan.loan_code} disbursed with ${newLoanScans.length} scanned doc(s)!`
+            : `New ${loanCategory.toLowerCase()} loan ${createdLoan.loan_code} disbursed & ledger updated!`
+        );
+      }
       setNewLoanScans([]);
       await refreshData();
     } catch (err: any) {
@@ -1153,6 +1169,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                 name="disbursement_date"
                 type="date"
                 required
+                max={data.today}
                 value={loanDisbDate}
                 onChange={(e) => {
                   setLoanDisbDate(e.target.value);
@@ -1204,9 +1221,21 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   {formatMoney(liveMonthlyInterestPreview, currency)} / month
                 </strong>
               </div>
-              <div className="text-emerald-800 dark:text-emerald-300">
-                1st Due Date: <strong>{previewNextMonthlyDueDate(loanDisbDate, Number(loanDueDay))}</strong>
-              </div>
+              {(() => {
+                const fp = previewFirstPeriod(loanDisbDate, Number(loanDueDay), Number(loanPrincipal), Number(loanRate));
+                if (!fp) return null;
+                return (
+                  <div className="w-full text-emerald-800 dark:text-emerald-300 sm:w-auto">
+                    1st Due Date: <strong>{formatPlainDate(fp.dueIso)}</strong>
+                    {fp.proRata && (
+                      <div className="mt-1">
+                        First period {fp.days} days: {formatMoney(Number(loanPrincipal), currency)} × {loanRate}% × {fp.days}/{fp.monthDays} days ={' '}
+                        <strong>{formatMoney(fp.interest, currency)}</strong>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -2696,12 +2725,13 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
               <button
                 type="button"
                 onClick={() => {
-                  setPayInterest(String(paymentLoan.accrued_interest_unpaid));
-                  setPayPrincipal(String(paymentLoan.principal_outstanding));
+                  const l = paymentLoan;
+                  setPaymentLoan(null);
+                  setSettleLoan(l);
                 }}
                 className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold border border-slate-200 dark:border-slate-700"
               >
-                Full Settlement ({formatMoney(paymentLoan.total_outstanding, currency)})
+                Settle &amp; close loan…
               </button>
             </div>
 
@@ -2771,6 +2801,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   name="tx_date"
                   type="date"
                   required
+                  max={data.today}
                   value={payDate}
                   onChange={(e) => setPayDate(e.target.value)}
                   className="lf-input"
@@ -2853,6 +2884,29 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
           </form>
         )}
       </ModalDialog>
+
+      <SettlementModal
+        loan={settleLoan}
+        currency={currency}
+        today={data.today}
+        paymentModes={PAYMENT_MODES}
+        onClose={() => setSettleLoan(null)}
+        onSettled={(receipt, message) => {
+          setSettleLoan(null);
+          pushToast(message);
+          if (receipt) {
+            setLastCreatedTx({
+              ...receipt,
+              total_amount: Number(receipt.total_amount),
+              interest_component: Number(receipt.interest_component),
+              principal_component: Number(receipt.principal_component),
+              balance_principal_after: Number(receipt.balance_principal_after),
+            });
+          }
+          refreshData();
+        }}
+        onError={(message) => pushToast(message, 'error')}
+      />
 
       {/* ==================== MODAL 4: INSTANT RECEIPT READY PROMPT ==================== */}
       <ModalDialog
@@ -2956,6 +3010,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                 name="tx_date"
                 type="date"
                 required
+                max={data.today}
                 defaultValue={data.today}
                 className="lf-input"
               />
@@ -3097,7 +3152,14 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                       <th>Month #{c.cycle_no}</th>
                       <td className="text-xs whitespace-nowrap">{formatPlainDate(c.due_date)}</td>
                       <td>{formatMoney(c.principal_basis, currency)}</td>
-                      <td className="font-semibold">{formatMoney(c.interest_amount, currency)}</td>
+                      <td className="font-semibold">
+                        {formatMoney(c.interest_amount, currency)}
+                        {c.pro_rata && (
+                          <div className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                            by days: {c.period_days}/{c.month_days}
+                          </div>
+                        )}
+                      </td>
                       <td className={c.unpaid_amount > 0 ? 'font-bold text-red-600' : 'text-slate-400'}>
                         {formatMoney(c.unpaid_amount, currency)}
                       </td>

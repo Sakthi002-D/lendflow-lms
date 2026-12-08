@@ -7,7 +7,10 @@ import type {
   LoanDocumentItem,
   LoanEditChanges,
   LoanEditPreview,
+  ReversalPreview,
   SecurityAssetType,
+  SettlementQuote,
+  TransactionItem,
 } from './types';
 
 const STORAGE_SERVER_URL_KEY = 'lendflow_api_base_url';
@@ -164,8 +167,22 @@ export const api = {
     request(`/api/loans/${loanId}/topup`, { method: 'POST', body: JSON.stringify(payload) }),
   deleteLoan: (loanId: number) =>
     request<{ ok: boolean }>(`/api/loans/${loanId}`, { method: 'DELETE' }),
-  deleteTransaction: (txId: number) =>
-    request<{ ok: boolean }>(`/api/transactions/${txId}`, { method: 'DELETE' }),
+  // Receipts are never deleted: they are reversed (kept on record with a reason).
+  reversePreview: (txId: number) =>
+    request<ReversalPreview>(`/api/transactions/${txId}/reverse-preview`, { method: 'POST', body: '{}' }),
+  reverseTransaction: (txId: number, reason: string) =>
+    request<{ loan_status: string }>(`/api/transactions/${txId}/reverse`, {
+      method: 'POST',
+      body: JSON.stringify({ reason, confirm: true }),
+    }),
+
+  getSettlementQuote: (loanId: number, date: string) =>
+    request<SettlementQuote>(`/api/loans/${loanId}/settlement-quote?date=${encodeURIComponent(date)}`),
+  settleLoan: (loanId: number, payload: Record<string, unknown>) =>
+    request<{ loan_code: string; status: string; closed_date: string; receipts: TransactionItem[] }>(
+      `/api/loans/${loanId}/settle`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
 
   getLoanDocuments: (loanId: number) =>
     request<LoanDocumentItem[]>(`/api/loans/${loanId}/documents`),
@@ -289,19 +306,39 @@ export function formatPlainDate(isoDate: string | null | undefined): string {
 /**
  * Computes next recurring monthly due date using Temporal.PlainDate.add({ months: 1 }, { overflow: 'constrain' }).
  */
-export function previewNextMonthlyDueDate(disbursementIso: string, dueDay?: number): string {
-  if (!disbursementIso || !/^\d{4}-\d{2}-\d{2}$/.test(disbursementIso)) return '—';
+/**
+ * First interest period for the New loan form (same rule as the server engine):
+ * due day = loan day -> one full month; own due day -> month 1 ends on the first such day after the
+ * loan date and is charged by days (days / days in a full month from the loan date).
+ */
+export function previewFirstPeriod(
+  disbursementIso: string,
+  dueDay: number | undefined,
+  principal: number,
+  monthlyRate: number
+): { dueIso: string; days: number; monthDays: number; proRata: boolean; interest: number } | null {
+  if (!disbursementIso || !/^\d{4}-\d{2}-\d{2}$/.test(disbursementIso)) return null;
   const TemporalApi = (globalThis as any).Temporal;
-  if (!TemporalApi?.PlainDate) return disbursementIso;
+  if (!TemporalApi?.PlainDate) return null;
   const start = TemporalApi.PlainDate.from(disbursementIso);
-  let next = start.add({ months: 1 }, { overflow: 'constrain' });
+  const fullMonth = start.add({ months: 1 }, { overflow: 'constrain' });
+  let due = fullMonth;
   if (dueDay && dueDay !== start.day) {
-    next = next.with({ day: Math.min(Math.max(dueDay, 1), 31) }, { overflow: 'constrain' });
-    if (TemporalApi.PlainDate.compare(next, start) <= 0) {
-      next = next.add({ months: 1 }, { overflow: 'constrain' });
-    }
+    const day = Math.min(Math.max(dueDay, 1), 31);
+    due = start.with({ day }, { overflow: 'constrain' });
+    if (TemporalApi.PlainDate.compare(due, start) <= 0) due = fullMonth.with({ day }, { overflow: 'constrain' });
   }
-  return formatPlainDate(next.toString());
+  const days = start.until(due, { largestUnit: 'days' }).days;
+  const monthDays = start.until(fullMonth, { largestUnit: 'days' }).days;
+  const full = (principal * monthlyRate) / 100;
+  const proRata = days !== monthDays;
+  const interest = Math.round((proRata ? (full * days) / monthDays : full) * 100) / 100;
+  return { dueIso: due.toString(), days, monthDays, proRata, interest };
+}
+
+export function previewNextMonthlyDueDate(disbursementIso: string, dueDay?: number): string {
+  const p = previewFirstPeriod(disbursementIso, dueDay, 0, 0);
+  return p ? formatPlainDate(p.dueIso) : '—';
 }
 
 export const SECURITY_ASSET_OPTIONS: Array<{ value: SecurityAssetType; label: string; shortLabel: string }> = [

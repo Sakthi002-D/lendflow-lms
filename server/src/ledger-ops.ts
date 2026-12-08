@@ -11,7 +11,7 @@ import path from 'node:path';
 import { Temporal } from 'temporal-polyfill';
 import { dbDriver, getDb, uploadsDir, withTransaction } from './db.js';
 import type { Db } from './db.js';
-import { round2 } from './engine.js';
+import { getTodayPlainDate, round2, settledState } from './engine.js';
 import type { LoanRow, TransactionRow } from './engine.js';
 
 /** Error carrying an HTTP status and a message that is safe to show to the user. */
@@ -123,7 +123,7 @@ export async function assertPrincipalTimeline(
   principalDelta: number
 ): Promise<void> {
   const txs = (await db.query<TransactionRow>(
-    `SELECT tx_type, tx_date, principal_component FROM transactions WHERE loan_id = $1 ORDER BY tx_date ASC, id ASC`,
+    `SELECT tx_type, tx_date, principal_component FROM transactions WHERE loan_id = $1 AND reversed_at = '' ORDER BY tx_date ASC, id ASC`,
     [loanId]
   )).rows;
   let running = 0;
@@ -149,9 +149,10 @@ export async function assertPrincipalTimeline(
 }
 
 /**
- * Recomputes balance_principal_after for every transaction of the loan in date order, then the
- * loan's principal_disbursed / principal_outstanding / status / closed_date. Same rules as before
- * (closed when principal reaches 0). Refuses to run on a loan without its DISBURSEMENT entry
+ * Recomputes balance_principal_after for every live (not reversed) transaction of the loan in date
+ * order, then the loan's principal_disbursed / principal_outstanding / status / closed_date.
+ * Closing rule: CLOSED only when the principal is fully repaid AND all interest up to the payoff day
+ * is paid or waived (settledState). Refuses to run on a loan without its DISBURSEMENT entry
  * rather than zeroing its principal.
  */
 export async function recalculateLoanPrincipalState(db: Db, loanId: number): Promise<void> {
@@ -159,7 +160,7 @@ export async function recalculateLoanPrincipalState(db: Db, loanId: number): Pro
   if (loanRes.rows.length === 0) return;
 
   const txs = (await db.query<TransactionRow>(
-    `SELECT * FROM transactions WHERE loan_id = $1 ORDER BY tx_date ASC, id ASC`,
+    `SELECT * FROM transactions WHERE loan_id = $1 AND reversed_at = '' ORDER BY tx_date ASC, id ASC`,
     [loanId]
   )).rows;
   if (!txs.some((t) => t.tx_type === 'DISBURSEMENT')) {
@@ -168,7 +169,6 @@ export async function recalculateLoanPrincipalState(db: Db, loanId: number): Pro
 
   let disbursed = 0;
   let outstanding = 0;
-  let lastDate = loanRes.rows[0].disbursement_date;
   for (const tx of txs) {
     const p = Number(tx.principal_component);
     if (isAddition(tx.tx_type)) {
@@ -177,14 +177,14 @@ export async function recalculateLoanPrincipalState(db: Db, loanId: number): Pro
     } else if (tx.tx_type === 'REPAYMENT' || tx.tx_type === 'WAIVER') {
       outstanding = round2(Math.max(0, outstanding - p));
     }
-    lastDate = tx.tx_date;
     if (Math.abs(Number(tx.balance_principal_after) - outstanding) > 0.001) {
       await db.query(`UPDATE transactions SET balance_principal_after = $1 WHERE id = $2`, [outstanding, tx.id]);
     }
   }
 
-  const newStatus = outstanding <= 0.009 && disbursed > 0 ? 'CLOSED' : 'ACTIVE';
-  const closedDate = newStatus === 'CLOSED' ? lastDate : '';
+  const state = settledState(loanRes.rows[0], txs, getTodayPlainDate());
+  const newStatus = state.status;
+  const closedDate = state.closed_date;
   await db.query(
     `UPDATE loans SET principal_disbursed = $1, principal_outstanding = $2, status = $3, closed_date = $4 WHERE id = $5`,
     [disbursed, outstanding, newStatus, closedDate, loanId]
@@ -204,6 +204,7 @@ export async function findRecentDuplicate(
      WHERE loan_id = $1 AND tx_type = $2 AND tx_date = $3
        AND interest_component = $4 AND principal_component = $5
        AND payment_mode = $6 AND COALESCE(reference_no, '') = $7
+       AND reversed_at = ''
        AND created_at > NOW() - INTERVAL '2 minutes'
      ORDER BY id DESC LIMIT 1`,
     [f.loanId, f.txType, f.date, f.interest, f.principal, f.mode, f.reference]

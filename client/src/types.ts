@@ -132,6 +132,10 @@ export interface InterestCycle {
   due_date: string;
   principal_basis: number;
   interest_amount: number;
+  /** Days in this period and in the full month it is measured against; pro_rata = charged by days. */
+  period_days?: number;
+  month_days?: number;
+  pro_rata?: boolean;
   paid_amount: number;
   unpaid_amount: number;
   status: 'PAID' | 'OVERDUE' | 'DUE_TODAY' | 'UPCOMING';
@@ -208,6 +212,59 @@ export interface TransactionItem {
   balance_principal_after: number;
   notes: string;
   created_at?: string;
+  /** Reversed receipts stay on record ('' = not reversed). */
+  reversed_at?: string;
+  reversed_by?: string;
+  reversal_reason?: string;
+}
+
+/** Settlement quote from the server: everything needed to close a loan on a date. */
+export interface SettlementQuote {
+  loan_id: number;
+  loan_code: string;
+  date: string;
+  principal: number;
+  months: Array<{
+    cycle_no: number;
+    period_start: string;
+    due_date: string;
+    principal_basis: number;
+    rate: number;
+    period_days: number;
+    month_days: number;
+    pro_rata: boolean;
+    interest_amount: number;
+    paid_amount: number;
+    unpaid_amount: number;
+  }>;
+  interest_charged: number;
+  interest_paid: number;
+  interest_due: number;
+  interest_excess: number;
+  total: number;
+}
+
+export interface ReversalFigures {
+  status: 'ACTIVE' | 'CLOSED';
+  principal_outstanding: number;
+  accrued_interest_unpaid: number;
+  total_outstanding: number;
+  total_interest_paid: number;
+  next_due_date: string | null;
+  next_due_amount: number;
+}
+
+export interface ReversalPreview {
+  receipt_no: string;
+  tx_type: string;
+  tx_date: string;
+  total_amount: number;
+  interest_component: number;
+  principal_component: number;
+  loan_code: string;
+  before: ReversalFigures;
+  after: ReversalFigures;
+  reopens_loan: boolean;
 }
 
 export interface ReminderItem {
@@ -247,6 +304,7 @@ export interface LedgerEntry {
   running_interest: number;
   running_total: number;
   tx_id?: number;
+  reversed?: boolean;
 }
 
 export interface BootstrapData {

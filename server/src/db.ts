@@ -247,6 +247,10 @@ const SCHEMA_SQL = `
   ALTER TABLE clients ADD COLUMN IF NOT EXISTS cibil_checked_at TEXT DEFAULT '';
   -- Client profile photo (path under uploads/, '' = no photo). See migrations/004_client_photo.sql.
   ALTER TABLE clients ADD COLUMN IF NOT EXISTS photo_rel_path TEXT NOT NULL DEFAULT '';
+  -- Receipt reversal (receipt kept, marked reversed). See migrations/005_receipt_reversal.sql.
+  ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reversed_at TEXT NOT NULL DEFAULT '';
+  ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reversed_by TEXT NOT NULL DEFAULT '';
+  ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reversal_reason TEXT NOT NULL DEFAULT '';
 
   ALTER TABLE loans ADD COLUMN IF NOT EXISTS loan_category TEXT NOT NULL DEFAULT 'UNSECURED';
   ALTER TABLE loans ADD COLUMN IF NOT EXISTS asset_type TEXT DEFAULT 'NONE';

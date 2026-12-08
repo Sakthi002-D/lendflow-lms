@@ -7,7 +7,7 @@
 
 import { Temporal } from 'temporal-polyfill';
 import type { Db } from './db.js';
-import { computeLoanMetrics, round2 } from './engine.js';
+import { computeLoanMetrics, round2, settledState } from './engine.js';
 import type { ComputedLoan, LoanRow, TransactionRow } from './engine.js';
 import { HttpError, parseAmount, parseIsoDate, parseRate, recalculateLoanPrincipalState, text } from './ledger-ops.js';
 import { SECURITY_ASSET_TYPES } from './pan.js';
@@ -89,7 +89,7 @@ async function loadLoan(db: Db, loanId: number): Promise<LoadedLoan> {
   const loanRes = await db.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId]);
   if (loanRes.rows.length === 0) throw new HttpError(404, 'Loan not found');
   const txs = (await db.query<TransactionRow>(
-    `SELECT * FROM transactions WHERE loan_id = $1 ORDER BY tx_date ASC, id ASC`,
+    `SELECT * FROM transactions WHERE loan_id = $1 AND reversed_at = '' ORDER BY tx_date ASC, id ASC`,
     [loanId]
   )).rows;
   const disb = txs.find((t) => t.tx_type === 'DISBURSEMENT');
@@ -198,7 +198,11 @@ function proposedValues(l: LoadedLoan, input: Record<string, unknown>): Record<E
 }
 
 /** Applies the proposed values to in-memory copies of the loan and its entries. */
-function applyInMemory(l: LoadedLoan, next: Record<EditField, string>): { loan: LoanRow; txs: TransactionRow[] } {
+function applyInMemory(
+  l: LoadedLoan,
+  next: Record<EditField, string>,
+  today: Temporal.PlainDate
+): { loan: LoanRow; txs: TransactionRow[] } {
   const principal = Number(next.principal_amount);
   const txs = l.txs
     .map((t) =>
@@ -234,14 +238,6 @@ function applyInMemory(l: LoadedLoan, next: Record<EditField, string>): { loan: 
     }
   }
 
-  let status = l.loan.status;
-  let closedDate = l.loan.closed_date;
-  if (principalChanged || dateChanged) {
-    // Same rule as recalculateLoanPrincipalState.
-    status = outstanding <= 0.009 && disbursed > 0 ? 'CLOSED' : 'ACTIVE';
-    closedDate = status === 'CLOSED' ? txs[txs.length - 1].tx_date : '';
-  }
-
   const loan: LoanRow = {
     ...l.loan,
     // Principal is only recalculated when it is being corrected; otherwise the stored figures stand.
@@ -258,9 +254,14 @@ function applyInMemory(l: LoadedLoan, next: Record<EditField, string>): { loan: 
     collateral_value: Number(next.collateral_value),
     collateral_note: next.collateral_note,
     notes: next.notes,
-    status: status as LoanRow['status'],
-    closed_date: closedDate,
   };
+  // A financial change can settle or reopen a loan; same closing rule as recalculateLoanPrincipalState.
+  const financialChange = (Object.keys(FIELDS) as EditField[]).some((f) => FIELDS[f].financial && next[f] !== currentValues(l)[f]);
+  if (financialChange) {
+    const state = settledState(loan, txs, today);
+    loan.status = state.status;
+    loan.closed_date = state.closed_date;
+  }
   return { loan, txs };
 }
 
@@ -323,7 +324,10 @@ export async function previewLoanEdit(
     .filter((f) => cur[f] !== next[f])
     .map((f) => ({ field: f, label: FIELDS[f].label, financial: FIELDS[f].financial, old_value: cur[f], new_value: next[f] }));
 
-  const sim = applyInMemory(loaded, next);
+  if (next.disbursement_date !== cur.disbursement_date && next.disbursement_date > today.toString()) {
+    throw new HttpError(400, `Loan date cannot be in the future (today is ${today.toString()}).`);
+  }
+  const sim = applyInMemory(loaded, next, today);
   const before = snapshot(computeLoanMetrics(loaded.loan, loaded.txs, today, upcomingDays), today);
   const after = snapshot(computeLoanMetrics(sim.loan, sim.txs, today, upcomingDays), today);
   const fmt = (n: number) => `${currencySymbol}${round2(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -381,8 +385,9 @@ export async function applyLoanEdit(
        WHERE loan_id = $3 AND tx_type = 'DISBURSEMENT'`,
       [next.disbursement_date, Number(next.principal_amount), loanId]
     );
-    await recalculateLoanPrincipalState(tx, loanId);
   }
+  // Any financial change: refresh balances and the open / closed status with the closing rule.
+  if (changes.some((c) => c.financial)) await recalculateLoanPrincipalState(tx, loanId);
 
   for (const c of changes) {
     await tx.query(

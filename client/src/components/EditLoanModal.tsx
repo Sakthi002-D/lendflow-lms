@@ -221,7 +221,7 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({ loan, transactions
               </div>
               <div className="lf-field !mb-0">
                 <label htmlFor="edit-date" className="lf-label">Loan date</label>
-                <input id="edit-date" type="date" value={form.disbursement_date} onChange={set('disbursement_date')} className={fieldClass('disbursement_date')} />
+                <input id="edit-date" type="date" max={new Date().toLocaleDateString('en-CA')} value={form.disbursement_date} onChange={set('disbursement_date')} className={fieldClass('disbursement_date')} />
               </div>
               <div className="lf-field !mb-0">
                 <label htmlFor="edit-rate" className="lf-label">Interest rate (% per month)</label>

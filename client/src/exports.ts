@@ -206,6 +206,21 @@ export async function generatePaymentReceiptPdf(
   doc.text(`Computer-generated receipt from ${bizName} (LendFlow LMS).`, 44, 778);
   doc.text(`Authorized Signatory: ${lenderName}`, 551, 778, { align: 'right' });
 
+  // Reversed receipts: clearly marked with when and why (original figures kept for the record).
+  if (tx.reversed_at) {
+    doc.setTextColor(0, 0, 0);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(30);
+    doc.text('REVERSED', 297, 420, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    const why = tx.reversal_reason ? ` — ${tx.reversal_reason}` : '';
+    doc.text(`Reversed on ${formatPlainDate(String(tx.reversed_at).slice(0, 10))}${why}. This receipt no longer counts.`, 297, 440, {
+      align: 'center',
+      maxWidth: 480,
+    });
+  }
+
   await deliverPdf(
     doc,
     `${tx.receipt_no}_${(tx.client_name || 'Client').replace(/\s+/g, '_')}.pdf`,

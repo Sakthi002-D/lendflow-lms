@@ -12,9 +12,10 @@ import {
   Share2,
   ShieldCheck,
   Smartphone,
-  Trash2,
+  RotateCcw,
 } from 'lucide-react';
-import type { BootstrapData, ComputedLoan } from '../types';
+import type { BootstrapData, ComputedLoan, TransactionItem } from '../types';
+import { ReverseReceiptModal } from './ReverseReceiptModal';
 import { api, formatMoney, formatPlainDate, getApiBaseUrl } from '../api';
 import { exportPortfolioToExcel, generatePaymentReceiptPdf } from '../exports';
 import type { ToastMessage } from './ToastStack';
@@ -111,6 +112,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
 }) => {
   const [tab, setTab] = useState<Section>('receipts');
   const [visibleReceipts, setVisibleReceipts] = useState(10);
+  const [reverseTx, setReverseTx] = useState<TransactionItem | null>(null);
   const s = data.settings;
 
   // Arrow keys move between sidebar items
@@ -251,10 +253,16 @@ export const MoreView: React.FC<MoreViewProps> = ({
                       >
                         {tx.tx_type.charAt(0) + tx.tx_type.slice(1).toLowerCase()}
                       </span>
+                      {tx.reversed_at && (
+                        <span className="ml-1 rounded border border-slate-400 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300" title={tx.reversal_reason || ''}>
+                          Reversed
+                        </span>
+                      )}
                       <span className={`ml-2 ${muted}`}>{tx.payment_mode.replace('_', ' ')}</span>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right">
-                      <div className="font-semibold tabular-nums text-slate-900 dark:text-white">{formatMoney(tx.total_amount, currency)}</div>
+                      <div className={`font-semibold tabular-nums text-slate-900 dark:text-white ${tx.reversed_at ? 'line-through opacity-60' : ''}`}>{formatMoney(tx.total_amount, currency)}</div>
+                      {tx.reversed_at && <div className={`lg:hidden ${muted}`}>Reversed</div>}
                       {tx.tx_type === 'REPAYMENT' && (
                         <div className={`hidden tabular-nums sm:block ${muted}`}>
                           Int {formatMoney(tx.interest_component, currency)} · Prin {formatMoney(tx.principal_component, currency)}
@@ -281,19 +289,15 @@ export const MoreView: React.FC<MoreViewProps> = ({
                         >
                           <Share2 className="h-4 w-4" />
                         </button>
-                        {tx.tx_type !== 'DISBURSEMENT' ? (
+                        {tx.tx_type !== 'DISBURSEMENT' && !tx.reversed_at ? (
                           <button
                             type="button"
-                            title="Delete"
-                            aria-label={`Delete receipt ${tx.receipt_no}`}
-                            onClick={async () => {
-                              await api.deleteTransaction(tx.id);
-                              pushToast(`Deleted transaction ${tx.receipt_no}`, 'info');
-                              onRefresh();
-                            }}
-                            className={`${iconBtn} hover:!bg-red-50 hover:!text-red-600 dark:hover:!bg-red-950/50`}
+                            title="Reverse receipt"
+                            aria-label={`Reverse receipt ${tx.receipt_no}`}
+                            onClick={() => setReverseTx(tx)}
+                            className={iconBtn}
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <RotateCcw className="h-4 w-4" />
                           </button>
                         ) : (
                           <span className="inline-block w-9" aria-hidden />
@@ -461,6 +465,17 @@ export const MoreView: React.FC<MoreViewProps> = ({
         </button>
       </div>
       </div>
+      <ReverseReceiptModal
+        tx={reverseTx}
+        currency={currency}
+        onClose={() => setReverseTx(null)}
+        onDone={(msg) => {
+          setReverseTx(null);
+          pushToast(msg, 'info');
+          onRefresh();
+        }}
+        onError={(msg) => pushToast(msg, 'error')}
+      />
     </div>
   );
 };

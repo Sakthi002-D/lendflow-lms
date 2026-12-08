@@ -6,7 +6,6 @@ import {
   Download,
   FileSpreadsheet,
   LogOut,
-  Percent,
   Receipt,
   Search,
   Settings2,
@@ -31,7 +30,6 @@ interface MoreViewProps {
   filteredTransactions: BootstrapData['transactions'];
   submitting: boolean;
   onSaveSettings: (e: React.FormEvent<HTMLFormElement>) => void;
-  onOpenEligibility: () => void;
   onRefresh: () => Promise<void> | void;
   onConfirmReset: (mode: 'CLEAR' | 'DEMO') => void;
   pushToast: (text: string, tone?: ToastMessage['tone']) => void;
@@ -105,7 +103,6 @@ export const MoreView: React.FC<MoreViewProps> = ({
   filteredTransactions,
   submitting,
   onSaveSettings,
-  onOpenEligibility,
   onRefresh,
   onConfirmReset,
   pushToast,
@@ -142,19 +139,6 @@ export const MoreView: React.FC<MoreViewProps> = ({
     }
   };
 
-  const unsecuredFields = [
-    { id: 'set-cibil-min', name: 'cibil_min_unsecured', label: 'Minimum CIBIL score', value: s.cibil_min_unsecured || '650' },
-    { id: 'set-unsec-exc', name: 'unsecured_limit_excellent', label: 'Max amount (750+)', value: s.unsecured_limit_excellent || '500000' },
-    { id: 'set-unsec-good', name: 'unsecured_limit_good', label: 'Max amount (700–749)', value: s.unsecured_limit_good || '300000' },
-    { id: 'set-unsec-fair', name: 'unsecured_limit_fair', label: 'Max amount (650–699)', value: s.unsecured_limit_fair || '100000' },
-  ];
-  const ltvFields = [
-    { id: 'set-ltv-exc', name: 'property_ltv_excellent', label: 'LTV % (750+)', value: s.property_ltv_excellent || '70' },
-    { id: 'set-ltv-good', name: 'property_ltv_good', label: 'LTV % (700–749)', value: s.property_ltv_good || '60' },
-    { id: 'set-ltv-fair', name: 'property_ltv_fair', label: 'LTV % (650–699)', value: s.property_ltv_fair || '50' },
-    { id: 'set-ltv-sub', name: 'property_ltv_subprime', label: 'LTV % (below 650)', value: s.property_ltv_subprime || '40' },
-  ];
-
   return (
     <div className="w-full lg:flex lg:items-start lg:gap-8">
       {/* In-page sidebar */}
@@ -185,10 +169,6 @@ export const MoreView: React.FC<MoreViewProps> = ({
         <div className="mt-3 border-t border-slate-200 pt-3 dark:border-slate-800">
           <p className="mb-1 hidden px-3 text-[11px] font-medium text-slate-400 lg:block">Shortcuts</p>
           <div className="flex gap-1 overflow-x-auto lg:flex-col">
-            <button type="button" onClick={onOpenEligibility} className={`${sideItem} ${sideIdle}`}>
-              <ShieldCheck className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
-              Eligibility &amp; CIBIL
-            </button>
             <button type="button" onClick={exportExcel} className={`${sideItem} ${sideIdle}`}>
               <FileSpreadsheet className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
               Export to Excel
@@ -345,8 +325,8 @@ export const MoreView: React.FC<MoreViewProps> = ({
         action="/api/settings"
         className="space-y-4"
       >
-        <PanelHeader title="Settings" hint="Lender profile, preferences and credit policy." />
-        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+        <PanelHeader title="Settings" hint="Lender profile and preferences." />
+        <div className="grid max-w-3xl grid-cols-1 items-start gap-4">
           <Card icon={Building2} heading="Lender profile & preferences" hint="Shown on PDF receipts and used for reminders.">
             <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
               <div className="lf-field">
@@ -390,52 +370,10 @@ export const MoreView: React.FC<MoreViewProps> = ({
             </div>
           </Card>
 
-          <Card icon={Percent} heading="Credit policy & CIBIL configuration" hint="Enforced by the eligibility check before new loans.">
-            <div className="space-y-5">
-              {[
-                { heading: 'Unsecured loans', fields: unsecuredFields },
-                { heading: 'Property loan LTV', fields: ltvFields },
-              ].map((group) => (
-                <fieldset key={group.heading}>
-                  <legend className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-200">{group.heading}</legend>
-                  <div className="grid grid-cols-2 gap-3">
-                    {group.fields.map((f) => (
-                      <div key={f.id} className="lf-field !mb-0">
-                        <label htmlFor={f.id} className={smallLabel}>{f.label}</label>
-                        <input
-                          id={f.id}
-                          name={f.name}
-                          type="text"
-                          inputMode="numeric"
-                          pattern={f.name === 'cibil_min_unsecured' ? '[0-9]+' : undefined}
-                          defaultValue={f.value}
-                          className="lf-input tabular-nums"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </fieldset>
-              ))}
-              <fieldset>
-                <legend className="text-xs font-semibold text-slate-700 dark:text-slate-200">Live CIBIL integration</legend>
-                <p className={`mb-2 ${muted}`}>Optional. Leave blank to use the built-in sandbox bureau.</p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="lf-field !mb-0">
-                    <label htmlFor="set-cibil-url" className={smallLabel}>Bureau API webhook URL</label>
-                    <input id="set-cibil-url" name="cibil_live_api_url" type="url" defaultValue={s.cibil_live_api_url || ''} placeholder="https://" className="lf-input text-sm" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
-                  </div>
-                  <div className="lf-field !mb-0">
-                    <label htmlFor="set-cibil-key" className={smallLabel}>API bearer key</label>
-                    <input id="set-cibil-key" name="cibil_live_api_key" type="password" defaultValue={s.cibil_live_api_key || ''} placeholder="Optional token" className="lf-input text-sm" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
-                  </div>
-                </div>
-              </fieldset>
-            </div>
-          </Card>
         </div>
 
         <div className={`${card} flex items-center justify-between gap-3 px-4 py-3`}>
-          <p className={muted}>Saves your profile, preferences and credit policy together.</p>
+          <p className={muted}>Saves your profile and preferences.</p>
           <button
             type="submit"
             disabled={submitting}

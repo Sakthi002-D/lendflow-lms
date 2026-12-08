@@ -68,17 +68,16 @@ export interface ComputedLoan
     | 'monthly_interest_rate'
     | 'collateral_value'
     | 'ltv_limit_percent'
+    | 'cibil_score_at_disbursement'
+    | 'policy_override'
+    | 'override_reason'
     | 'loan_category'
   > {
   loan_category: 'SECURED' | 'UNSECURED';
   asset_type: string;
   property_identifier: string;
   collateral_value: number;
-  ltv_limit_percent: number;
   current_ltv_pct: number;
-  cibil_score_at_disbursement: number;
-  policy_override: boolean;
-  override_reason: string;
   principal_disbursed: number;
   principal_outstanding: number;
   monthly_interest_rate: number;
@@ -368,23 +367,26 @@ export function computeLoanMetrics(
     loan.loan_category === 'SECURED' ? 'SECURED' : 'UNSECURED';
   const resolvedCollateralVal =
     resolvedCategory === 'SECURED' ? round2(Math.max(0, Number(loan.collateral_value || 0))) : 0;
-  const resolvedLtvLimit = round2(Number(loan.ltv_limit_percent || 60));
+  // Retired CIBIL / eligibility columns stay in the database but are not part of the result.
+  const {
+    ltv_limit_percent: _ltv,
+    cibil_score_at_disbursement: _cibil,
+    policy_override: _po,
+    override_reason: _or,
+    ...loanFields
+  } = loan;
   const currentLtvPct =
     resolvedCategory === 'SECURED' && resolvedCollateralVal > 0
       ? round2((principalOutstanding / resolvedCollateralVal) * 100)
       : 0;
 
   return {
-    ...loan,
+    ...loanFields,
     loan_category: resolvedCategory,
     asset_type: loan.asset_type || (resolvedCategory === 'SECURED' ? 'PROPERTY_MORTGAGE' : 'NONE'),
     property_identifier: loan.property_identifier || '',
     collateral_value: resolvedCollateralVal,
-    ltv_limit_percent: resolvedLtvLimit,
     current_ltv_pct: currentLtvPct,
-    cibil_score_at_disbursement: Number(loan.cibil_score_at_disbursement || 0),
-    policy_override: Boolean(loan.policy_override),
-    override_reason: loan.override_reason || '',
     principal_disbursed: principalDisbursed,
     principal_outstanding: principalOutstanding,
     monthly_interest_rate: monthlyRate,

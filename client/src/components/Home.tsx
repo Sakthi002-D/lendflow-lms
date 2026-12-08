@@ -8,7 +8,6 @@ import {
   Clock,
   Plus,
   Receipt,
-  ShieldCheck,
   TrendingUp,
   Users,
   Wallet,
@@ -26,7 +25,6 @@ interface HomeProps {
   onOpenClient: (clientId: number) => void;
   onViewAllClients: () => void;
   onOpenReminders?: () => void;
-  onOpenEligibility?: () => void;
 }
 
 const card = 'lf-card';
@@ -200,7 +198,6 @@ export const Home: React.FC<HomeProps> = ({
   onOpenClient,
   onViewAllClients,
   onOpenReminders,
-  onOpenEligibility,
 }) => {
   const k = data.portfolio_kpis;
   const [showUpcoming, setShowUpcoming] = useState(false);
@@ -285,7 +282,7 @@ export const Home: React.FC<HomeProps> = ({
           icon={Clock}
           label="Unpaid interest"
           value={formatMoney(k.total_unpaid_interest, currency)}
-          hint={`${k.overdue_count} overdue / ${k.due_today_count} due today`}
+          hint={`${k.overdue_loans_count} loan${k.overdue_loans_count === 1 ? '' : 's'} overdue / ${k.due_today_loans_count} due today`}
         />
         <Stat
           icon={Receipt}
@@ -297,7 +294,7 @@ export const Home: React.FC<HomeProps> = ({
           icon={TrendingUp}
           label="Interest earned"
           value={formatMoney(k.total_interest_earned, currency)}
-          hint={`Expected this month: ${formatMoney(k.monthly_expected_interest_run_rate, currency)}`}
+          hint={`Total collected: ${formatMoney(k.total_collected, currency)}`}
         />
       </section>
 
@@ -409,25 +406,6 @@ export const Home: React.FC<HomeProps> = ({
           </div>
         </section>
 
-        {onOpenEligibility && (
-          <button
-            type="button"
-            onClick={onOpenEligibility}
-            className={`${card} lf-card-lift group flex w-full items-center gap-3 p-5 text-left ${focusRing}`}
-          >
-            <span
-              aria-hidden
-              className="lf-chip h-9 w-9"
-            >
-              <ShieldCheck className="h-4 w-4" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium text-slate-900 dark:text-white">Check CIBIL &amp; eligibility</span>
-              <span className={`block ${muted}`}>Verify a PAN and see the safe lending limit.</span>
-            </span>
-            <ArrowRight className="h-4 w-4 shrink-0 text-slate-300 group-hover:text-emerald-600 dark:text-slate-600" aria-hidden />
-          </button>
-        )}
         </div>
       </div>
     </div>

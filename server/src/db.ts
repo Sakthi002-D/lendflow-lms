@@ -262,6 +262,19 @@ const SCHEMA_SQL = `
     password_hash TEXT NOT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW()
   );
+
+  -- Loan edit audit trail (see migrations/003_loan_change_log.sql).
+  CREATE TABLE IF NOT EXISTS loan_change_log (
+    id SERIAL PRIMARY KEY,
+    loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    loan_code TEXT NOT NULL,
+    changed_at TIMESTAMPTZ DEFAULT NOW(),
+    changed_by TEXT NOT NULL DEFAULT '',
+    field TEXT NOT NULL,
+    old_value TEXT NOT NULL DEFAULT '',
+    new_value TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT ''
+  );
 `;
 
 // Same defaults as the original; inserted only when the key is absent.

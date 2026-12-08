@@ -2,7 +2,6 @@ import { PGlite } from '@electric-sql/pglite';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { checkCibilByPan } from './credit.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '../data/pglite');
@@ -128,6 +127,18 @@ async function initSchema(db: PGlite): Promise<void> {
       password_hash TEXT NOT NULL,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS loan_change_log (
+      id SERIAL PRIMARY KEY,
+      loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+      loan_code TEXT NOT NULL,
+      changed_at TIMESTAMPTZ DEFAULT NOW(),
+      changed_by TEXT NOT NULL DEFAULT '',
+      field TEXT NOT NULL,
+      old_value TEXT NOT NULL DEFAULT '',
+      new_value TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT ''
+    );
   `);
 
   const defaultSettings: Record<string, string> = {
@@ -218,48 +229,17 @@ async function backfillDemoCreditAndCollateral(db: PGlite): Promise<void> {
     { code: 'CLT-005', pan: 'GHJPS1190R' },
   ];
 
+  // Demo clients get their PAN (identity field). No credit-bureau data is generated.
   for (const item of demoClientPans) {
-    const cRes = await db.query<{ id: number; full_name: string; phone: string; cibil_score: number }>(
-      `SELECT id, full_name, phone, cibil_score FROM clients WHERE code = $1`,
-      [item.code]
+    await db.query(
+      `UPDATE clients SET pan_number = $1 WHERE code = $2 AND COALESCE(pan_number, '') = ''`,
+      [item.pan, item.code]
     );
-    if (cRes.rows.length > 0 && (!cRes.rows[0].cibil_score || cRes.rows[0].cibil_score === 0)) {
-      const row = cRes.rows[0];
-      const report = await checkCibilByPan({
-        pan: item.pan,
-        applicantName: row.full_name,
-        phone: row.phone,
-        settings: {},
-      });
-      await db.query(
-        `UPDATE clients
-         SET pan_number = $1,
-             cibil_score = $2,
-             cibil_band = $3,
-             cibil_report_json = $4,
-             cibil_checked_at = $5
-         WHERE id = $6`,
-        [report.pan_number, report.score, report.score_band, JSON.stringify(report), report.checked_at, row.id]
-      );
-      await db.query(
-        `INSERT INTO cibil_checks (pan_number, applicant_name, client_id, score, score_band, source, report_json)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [
-          report.pan_number,
-          report.applicant_name,
-          row.id,
-          report.score,
-          report.score_band,
-          report.source,
-          JSON.stringify(report),
-        ]
-      );
-    }
   }
 
   // Classify demo loans into Secured (Mortgaged Property / Vehicle) & Unsecured
   await db.query(
-    `UPDATE loans SET loan_category = 'UNSECURED', asset_type = 'NONE', cibil_score_at_disbursement = 792
+    `UPDATE loans SET loan_category = 'UNSECURED', asset_type = 'NONE'
      WHERE loan_code IN ('LN-1001', 'LN-1000')`
   );
   await db.query(
@@ -269,7 +249,6 @@ async function backfillDemoCreditAndCollateral(db: PGlite): Promise<void> {
          property_identifier = 'PROP-CBE-GANDHIPURAM-18',
          collateral_value = 900000,
          ltv_limit_percent = 60,
-         cibil_score_at_disbursement = 745,
          collateral_note = 'Registered Mortgage Deed — Commercial Shop #18, Gandhipuram (Valued Rs. 9L)'
      WHERE loan_code = 'LN-1002'`
   );
@@ -280,12 +259,11 @@ async function backfillDemoCreditAndCollateral(db: PGlite): Promise<void> {
          property_identifier = 'PROP-MDU-KKNAGAR-09',
          collateral_value = 500000,
          ltv_limit_percent = 40,
-         cibil_score_at_disbursement = 638,
          collateral_note = 'Equitable Title Deed Deposit — Plot #9 KK Nagar + HDFC PDC #882104'
      WHERE loan_code = 'LN-1003'`
   );
   await db.query(
-    `UPDATE loans SET loan_category = 'UNSECURED', asset_type = 'NONE', cibil_score_at_disbursement = 815
+    `UPDATE loans SET loan_category = 'UNSECURED', asset_type = 'NONE'
      WHERE loan_code = 'LN-1004'`
   );
   await db.query(
@@ -295,7 +273,6 @@ async function backfillDemoCreditAndCollateral(db: PGlite): Promise<void> {
          property_identifier = 'VEH-TN30-AQ-9012',
          collateral_value = 300000,
          ltv_limit_percent = 60,
-         cibil_score_at_disbursement = 712,
          collateral_note = 'Commercial Goods Carrier RC Hypothecation (TN-30-AQ-9012)'
      WHERE loan_code = 'LN-1005'`
   );

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CalendarDays, MoreVertical, Paperclip, PlusCircle, User } from 'lucide-react';
+import { CalendarDays, MoreVertical, Paperclip, Pencil, PlusCircle, User } from 'lucide-react';
 import type { ComputedLoan } from '../types';
 import { formatMoney, formatPlainDate } from '../api';
 
@@ -11,6 +11,7 @@ interface LoansListProps {
   onDocs: (loan: ComputedLoan) => void;
   onTopUp: (loan: ComputedLoan) => void;
   onOpenClient: (clientId: number) => void;
+  onEdit: (loan: ComputedLoan) => void;
 }
 
 const DOT: Record<ComputedLoan['health_status'], string> = {
@@ -51,7 +52,8 @@ const RowMenu: React.FC<{
   onDocs: LoansListProps['onDocs'];
   onTopUp: LoansListProps['onTopUp'];
   onOpenClient: LoansListProps['onOpenClient'];
-}> = ({ loan, onSchedule, onDocs, onTopUp, onOpenClient }) => {
+  onEdit: LoansListProps['onEdit'];
+}> = ({ loan, onSchedule, onDocs, onTopUp, onOpenClient, onEdit }) => {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -96,6 +98,9 @@ const RowMenu: React.FC<{
           role="menu"
           className="absolute right-0 z-20 mt-1 w-52 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >
+          <button type="button" role="menuitem" className={item} onClick={run(() => onEdit(loan))}>
+            <Pencil className="h-4 w-4 text-slate-400" /> Edit loan
+          </button>
           <button type="button" role="menuitem" className={item} onClick={run(() => onSchedule(loan))}>
             <CalendarDays className="h-4 w-4 text-slate-400" /> Interest schedule
           </button>
@@ -124,6 +129,7 @@ export const LoansList: React.FC<LoansListProps> = ({
   onDocs,
   onTopUp,
   onOpenClient,
+  onEdit,
 }) => (
   <div className="lf-card">
     {/* Column labels */}
@@ -204,7 +210,7 @@ export const LoansList: React.FC<LoansListProps> = ({
               ) : (
                 <span className="w-[66px]" aria-hidden />
               )}
-              <RowMenu loan={loan} onSchedule={onSchedule} onDocs={onDocs} onTopUp={onTopUp} onOpenClient={onOpenClient} />
+              <RowMenu loan={loan} onSchedule={onSchedule} onDocs={onDocs} onTopUp={onTopUp} onOpenClient={onOpenClient} onEdit={onEdit} />
             </div>
           </li>
         );

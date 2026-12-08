@@ -1,12 +1,12 @@
 import type {
   BootstrapData,
-  CibilReport,
   ClientSummary,
   ComputedLoan,
-  EligibilityEvaluation,
   LedgerEntry,
-  LoanCategory,
+  LoanChangeLogItem,
   LoanDocumentItem,
+  LoanEditChanges,
+  LoanEditPreview,
   SecurityAssetType,
 } from './types';
 
@@ -108,15 +108,40 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
+    let code: string | undefined;
     try {
       const errJson = await res.json();
       if (errJson?.error) msg = errJson.error;
+      if (typeof errJson?.code === 'string') code = errJson.code;
     } catch {
       // ignore json parse failure
     }
-    throw new Error(msg);
+    throw new ApiError(msg, res.status, code);
   }
   return res.json() as Promise<T>;
+}
+
+/** Error from the API, with the HTTP status and an optional machine-readable code. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string) {
+    super(message);
+  }
+}
+
+/**
+ * Runs a payment / top-up request; if the server flags it as an identical entry recorded moments
+ * ago (double click, retry), asks the user before sending it again with allow_duplicate.
+ */
+export async function withDuplicateConfirm<T>(send: (allowDuplicate: boolean) => Promise<T>): Promise<T | null> {
+  try {
+    return await send(false);
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'DUPLICATE_PAYMENT') {
+      if (!window.confirm(`${err.message}\n\nRecord it again?`)) return null;
+      return send(true);
+    }
+    throw err;
+  }
 }
 
 export const api = {
@@ -162,32 +187,19 @@ export const api = {
   deleteLoanDocument: (docId: number) =>
     request<{ ok: boolean }>(`/api/documents/${docId}`, { method: 'DELETE' }),
 
-  checkCibil: (payload: {
-    pan_number: string;
-    client_id?: number;
-    applicant_name?: string;
-    phone?: string;
-    manual_override_score?: number;
-  }) =>
-    request<{ report: CibilReport; updated_client_id: number | null }>('/api/cibil/check', {
+  /** What a loan correction would change, without saving. */
+  previewLoanEdit: (loanId: number, changes: LoanEditChanges) =>
+    request<LoanEditPreview>(`/api/loans/${loanId}/edit-preview`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ changes }),
     }),
-
-  checkEligibility: (payload: {
-    client_id?: number;
-    pan_number?: string;
-    cibil_score?: number;
-    loan_category: LoanCategory;
-    asset_type: SecurityAssetType;
-    collateral_value: number;
-    property_identifier?: string;
-    requested_amount: number;
-  }) =>
-    request<EligibilityEvaluation>('/api/loans/check-eligibility', {
-      method: 'POST',
-      body: JSON.stringify(payload),
+  /** Saves a loan correction. Financial changes need confirm: true and a reason. */
+  updateLoan: (loanId: number, changes: LoanEditChanges, reason: string, confirm: boolean) =>
+    request<{ loan: ComputedLoan; preview: LoanEditPreview }>(`/api/loans/${loanId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ changes, reason, confirm }),
     }),
+  getLoanHistory: (loanId: number) => request<LoanChangeLogItem[]>(`/api/loans/${loanId}/history`),
 
   reminderAction: (payload: {
     reminder_key?: string;

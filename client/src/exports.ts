@@ -206,6 +206,21 @@ export async function generatePaymentReceiptPdf(
   doc.text(`Computer-generated receipt from ${bizName} (LendFlow LMS).`, 44, 778);
   doc.text(`Authorized Signatory: ${lenderName}`, 551, 778, { align: 'right' });
 
+  // Reversed receipts: clearly marked with when and why (original figures kept for the record).
+  if (tx.reversed_at) {
+    doc.setTextColor(0, 0, 0);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(30);
+    doc.text('REVERSED', 297, 420, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    const why = tx.reversal_reason ? ` — ${tx.reversal_reason}` : '';
+    doc.text(`Reversed on ${formatPlainDate(String(tx.reversed_at).slice(0, 10))}${why}. This receipt no longer counts.`, 297, 440, {
+      align: 'center',
+      maxWidth: 480,
+    });
+  }
+
   await deliverPdf(
     doc,
     `${tx.receipt_no}_${(tx.client_name || 'Client').replace(/\s+/g, '_')}.pdf`,
@@ -259,9 +274,7 @@ export async function generateClientLedgerPdf(
   doc.setFontSize(8.5);
   doc.setTextColor(115, 115, 115);
   doc.text(
-    `Address: ${client.address || '—'}   |   PAN: ${client.pan_number || '—'}   |   CIBIL: ${
-      client.cibil_score >= 300 ? `${client.cibil_score} (${client.cibil_band})` : 'Unchecked'
-    }`,
+    `Address: ${client.address || '—'}   |   PAN: ${client.pan_number || '—'}`,
     54,
     148
   );
@@ -329,16 +342,6 @@ export function exportPortfolioToExcel(data: BootstrapData): void {
     'Client Name': c.full_name,
     Phone: c.phone,
     PAN: c.pan_number || '—',
-    'CIBIL Score': c.cibil_score >= 300 ? c.cibil_score : 'Unchecked',
-    'CIBIL Band': c.cibil_band || 'UNCHECKED',
-    'Bureau Total Loans': c.cibil_report?.total_loans_count ?? '—',
-    'Bureau Active Loans': c.cibil_report?.active_accounts ?? '—',
-    'Bureau Closed Loans': c.cibil_report?.closed_accounts ?? '—',
-    'Bureau Total Loan Amt': c.cibil_report?.total_sanctioned_amount ?? '—',
-    'Bureau Late Payments (36m)': c.cibil_report?.total_late_payments_count ?? '—',
-    'Credit Enquiries (6m / Total)': c.cibil_report
-      ? `${c.cibil_report.enquiries_last_6m} / ${c.cibil_report.total_enquiries_count}`
-      : '—',
     'Active Loans (In Book)': c.active_loans_count,
     'Total Principal Borrowed': c.principal_borrowed,
     'Secured Principal Out': c.secured_principal_outstanding,
@@ -365,8 +368,6 @@ export function exportPortfolioToExcel(data: BootstrapData): void {
     'Property / Asset ID': l.property_identifier || '—',
     'Appraised Collateral Value': l.collateral_value,
     'Current LTV (%)': l.loan_category === 'SECURED' ? l.current_ltv_pct : 0,
-    'Max Policy LTV (%)': l.loan_category === 'SECURED' ? l.ltv_limit_percent : 0,
-    'CIBIL @ Disbursement': l.cibil_score_at_disbursement || '—',
     Status: l.status,
     'Health Status': l.health_status,
     'Disbursement Date': l.disbursement_date,

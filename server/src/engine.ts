@@ -46,6 +46,10 @@ export interface TransactionRow {
   balance_principal_after: string | number;
   notes: string;
   created_at?: string;
+  /** Set when the receipt was reversed. A reversed entry stays on record but no longer counts. */
+  reversed_at?: string;
+  reversed_by?: string;
+  reversal_reason?: string;
 }
 
 export interface InterestCycle {
@@ -54,6 +58,17 @@ export interface InterestCycle {
   due_date: string;
   principal_basis: number;
   interest_amount: number;
+  /** Days in this period, and in the full month it is measured against. */
+  period_days: number;
+  month_days: number;
+  /** True when interest is charged for part of a month (period_days / month_days). */
+  pro_rata: boolean;
+  /** Display only (does not affect interest): principal owed at the period start and at its due date,
+   *  and principal repaid / topped up inside the period (after the start, up to and including the due date). */
+  opening_principal: number;
+  principal_repaid: number;
+  top_up: number;
+  closing_principal: number;
   paid_amount: number;
   unpaid_amount: number;
   status: 'PAID' | 'OVERDUE' | 'DUE_TODAY' | 'UPCOMING';
@@ -68,17 +83,16 @@ export interface ComputedLoan
     | 'monthly_interest_rate'
     | 'collateral_value'
     | 'ltv_limit_percent'
+    | 'cibil_score_at_disbursement'
+    | 'policy_override'
+    | 'override_reason'
     | 'loan_category'
   > {
   loan_category: 'SECURED' | 'UNSECURED';
   asset_type: string;
   property_identifier: string;
   collateral_value: number;
-  ltv_limit_percent: number;
   current_ltv_pct: number;
-  cibil_score_at_disbursement: number;
-  policy_override: boolean;
-  override_reason: string;
   principal_disbursed: number;
   principal_outstanding: number;
   monthly_interest_rate: number;
@@ -113,6 +127,8 @@ export interface LedgerEntry {
   running_interest: number;
   running_total: number;
   tx_id?: number;
+  /** Reversed receipt: shown for the record, adds nothing to the balances. */
+  reversed?: boolean;
 }
 
 export interface ReminderItem {
@@ -146,20 +162,78 @@ export function getTodayPlainDate(overrideIso?: string): Temporal.PlainDate {
   return Temporal.Now.plainDateISO();
 }
 
-function computeCycleDueDate(
+/** True when the loan has its own due day (different from the loan date's day). */
+export function usesDueDay(startDate: Temporal.PlainDate, dueDay: number): boolean {
+  return Boolean(dueDay) && dueDay !== startDate.day;
+}
+
+/** Whole days from a to b. */
+export function daysBetween(a: Temporal.PlainDate, b: Temporal.PlainDate): number {
+  return a.until(b, { largestUnit: 'days' }).days;
+}
+
+/**
+ * Due date of month `cycleNo`.
+ * - Due day same as the loan day (all loans so far): loan date + n months, as before.
+ * - Own due day: month 1 ends on the first such day after the loan date (a part month, charged by
+ *   days), then every month on that day. Day 29-31 falls back to the month's last day.
+ */
+export function computeCycleDueDate(
   startDate: Temporal.PlainDate,
   dueDay: number,
   cycleNo: number
 ): Temporal.PlainDate {
-  const shifted = startDate.add({ months: cycleNo }, { overflow: 'constrain' });
-  if (!dueDay || dueDay === startDate.day) {
-    return shifted;
+  if (!usesDueDay(startDate, dueDay)) {
+    return startDate.add({ months: cycleNo }, { overflow: 'constrain' });
   }
-  const adjusted = shifted.with({ day: Math.min(Math.max(dueDay, 1), 31) }, { overflow: 'constrain' });
-  if (cycleNo === 1 && Temporal.PlainDate.compare(adjusted, startDate) <= 0) {
-    return adjusted.add({ months: 1 }, { overflow: 'constrain' });
+  const day = Math.min(Math.max(dueDay, 1), 31);
+  let first = startDate.with({ day }, { overflow: 'constrain' });
+  if (Temporal.PlainDate.compare(first, startDate) <= 0) {
+    first = startDate.add({ months: 1 }, { overflow: 'constrain' }).with({ day }, { overflow: 'constrain' });
   }
-  return adjusted;
+  if (cycleNo === 1) return first;
+  return first.add({ months: cycleNo - 1 }, { overflow: 'constrain' }).with({ day }, { overflow: 'constrain' });
+}
+
+/** Date the principal was fully repaid (and is still 0), or null while principal is owed. */
+export function findPayoffDate(sortedTxs: TransactionRow[]): string | null {
+  let running = 0;
+  let payoff: string | null = null;
+  let sawPrincipal = false;
+  for (const t of sortedTxs) {
+    const p = Number(t.principal_component);
+    if (t.tx_type === 'DISBURSEMENT' || t.tx_type === 'TOP_UP') {
+      sawPrincipal = true;
+      running = round2(running + p);
+      payoff = null;
+    } else if ((t.tx_type === 'REPAYMENT' || t.tx_type === 'WAIVER') && p > 0) {
+      running = round2(Math.max(0, running - p));
+      if (running <= 0.009 && payoff === null) payoff = t.tx_date;
+    }
+  }
+  return sawPrincipal && running <= 0.009 ? payoff : null;
+}
+
+/** Receipts that still count (reversed ones stay on record but are ignored). */
+export const liveTransactions = (txs: TransactionRow[]) => txs.filter((t) => !t.reversed_at);
+
+/** Schedule display: principal owed at both ends of a period and what moved inside it. Not used for interest. */
+function periodMovements(loan: LoanRow, txs: TransactionRow[], startIso: string, endIso: string) {
+  let repaid = 0;
+  let topUp = 0;
+  for (const tx of txs) {
+    if (tx.tx_date > startIso && tx.tx_date <= endIso) {
+      const p = Number(tx.principal_component);
+      if (tx.tx_type === 'REPAYMENT' || tx.tx_type === 'WAIVER') repaid = round2(repaid + p);
+      else if (tx.tx_type === 'TOP_UP') topUp = round2(topUp + p);
+    }
+  }
+  return {
+    opening_principal: getPrincipalAtDate(loan, txs, startIso).reducingPrincipal,
+    principal_repaid: repaid,
+    top_up: topUp,
+    closing_principal: getPrincipalAtDate(loan, txs, endIso).reducingPrincipal,
+  };
 }
 
 function getPrincipalAtDate(
@@ -204,7 +278,7 @@ export function computeLoanMetrics(
   today: Temporal.PlainDate,
   upcomingDays = 7
 ): ComputedLoan {
-  const sortedTxs = [...loanTxs].sort((a, b) =>
+  const sortedTxs = liveTransactions(loanTxs).sort((a, b) =>
     a.tx_date === b.tx_date ? a.id - b.id : a.tx_date.localeCompare(b.tx_date)
   );
 
@@ -239,18 +313,42 @@ export function computeLoanMetrics(
     due_date: Temporal.PlainDate;
     principal_basis: number;
     interest_amount: number;
+    period_days: number;
+    month_days: number;
+    pro_rata: boolean;
   }> = [];
 
-  // Generate monthly billing cycles from disbursement up to stopDate (+ 1 upcoming cycle if ACTIVE)
+  // Interest stops on the day the principal is fully repaid (that month is charged by days).
+  // Older closed loans without a repayment that clears the principal keep their closed date.
+  const payoffIso = findPayoffDate(sortedTxs);
+  const endIso = payoffIso ?? (loan.status === 'CLOSED' && loan.closed_date ? loan.closed_date : null);
+  const endDate = endIso ? Temporal.PlainDate.from(endIso) : null;
+  const ownDueDay = usesDueDay(startDate, loan.due_day);
+
+  // Generate monthly billing cycles from disbursement up to the end date (+ 1 upcoming cycle if ACTIVE)
   let k = 1;
   let prevBoundary = startDate;
   const maxCyclesGuard = 240; // 20 years safety cap
 
   while (k <= maxCyclesGuard) {
-    const dueDate = computeCycleDueDate(startDate, loan.due_day, k);
+    const fullDue = computeCycleDueDate(startDate, loan.due_day, k);
     const periodStartIso = prevBoundary.toString();
+    let dueDate = fullDue;
+    // A normal month is measured from the period start; month 1 with an own due day is measured
+    // against a full month from the loan date.
+    const monthDays =
+      k === 1 && ownDueDay
+        ? daysBetween(startDate, startDate.add({ months: 1 }, { overflow: 'constrain' }))
+        : daysBetween(prevBoundary, fullDue);
+    let periodDays = daysBetween(prevBoundary, fullDue);
 
-    if (loan.status === 'CLOSED') {
+    if (endDate) {
+      if (Temporal.PlainDate.compare(prevBoundary, endDate) >= 0) break;
+      if (Temporal.PlainDate.compare(fullDue, endDate) > 0) {
+        dueDate = endDate; // part month up to the payoff / closing day
+        periodDays = daysBetween(prevBoundary, endDate);
+      }
+    } else if (loan.status === 'CLOSED') {
       if (Temporal.PlainDate.compare(dueDate, stopDate) > 0) {
         break;
       }
@@ -261,9 +359,11 @@ export function computeLoanMetrics(
       }
     }
 
+    const proRata = periodDays !== monthDays;
     const { reducingPrincipal, fixedPrincipal } = getPrincipalAtDate(loan, sortedTxs, periodStartIso);
     const basis = loan.interest_type === 'FIXED' ? fixedPrincipal : reducingPrincipal;
-    const interestAmt = basis > 0 ? round2(basis * (monthlyRate / 100)) : 0;
+    const fullInterest = basis * (monthlyRate / 100);
+    const interestAmt = basis > 0 ? round2(proRata ? (fullInterest * periodDays) / monthDays : fullInterest) : 0;
 
     if (interestAmt > 0 || loan.status === 'ACTIVE') {
       rawCycles.push({
@@ -272,11 +372,14 @@ export function computeLoanMetrics(
         due_date: dueDate,
         principal_basis: basis,
         interest_amount: interestAmt,
+        period_days: periodDays,
+        month_days: monthDays,
+        pro_rata: proRata,
       });
     }
 
     // If this cycle's due_date is already in the future (> today), we have captured the next upcoming cycle; stop
-    if (loan.status === 'ACTIVE' && Temporal.PlainDate.compare(dueDate, today) > 0) {
+    if (!endDate && loan.status === 'ACTIVE' && Temporal.PlainDate.compare(dueDate, today) > 0) {
       break;
     }
 
@@ -317,6 +420,10 @@ export function computeLoanMetrics(
       due_date: rc.due_date.toString(),
       principal_basis: rc.principal_basis,
       interest_amount: rc.interest_amount,
+      period_days: rc.period_days,
+      month_days: rc.month_days,
+      pro_rata: rc.pro_rata,
+      ...periodMovements(loan, sortedTxs, rc.period_start, rc.due_date.toString()),
       paid_amount: paidForCycle,
       unpaid_amount: unpaidForCycle,
       status,
@@ -368,23 +475,26 @@ export function computeLoanMetrics(
     loan.loan_category === 'SECURED' ? 'SECURED' : 'UNSECURED';
   const resolvedCollateralVal =
     resolvedCategory === 'SECURED' ? round2(Math.max(0, Number(loan.collateral_value || 0))) : 0;
-  const resolvedLtvLimit = round2(Number(loan.ltv_limit_percent || 60));
+  // Retired CIBIL / eligibility columns stay in the database but are not part of the result.
+  const {
+    ltv_limit_percent: _ltv,
+    cibil_score_at_disbursement: _cibil,
+    policy_override: _po,
+    override_reason: _or,
+    ...loanFields
+  } = loan;
   const currentLtvPct =
     resolvedCategory === 'SECURED' && resolvedCollateralVal > 0
       ? round2((principalOutstanding / resolvedCollateralVal) * 100)
       : 0;
 
   return {
-    ...loan,
+    ...loanFields,
     loan_category: resolvedCategory,
     asset_type: loan.asset_type || (resolvedCategory === 'SECURED' ? 'PROPERTY_MORTGAGE' : 'NONE'),
     property_identifier: loan.property_identifier || '',
     collateral_value: resolvedCollateralVal,
-    ltv_limit_percent: resolvedLtvLimit,
     current_ltv_pct: currentLtvPct,
-    cibil_score_at_disbursement: Number(loan.cibil_score_at_disbursement || 0),
-    policy_override: Boolean(loan.policy_override),
-    override_reason: loan.override_reason || '',
     principal_disbursed: principalDisbursed,
     principal_outstanding: principalOutstanding,
     monthly_interest_rate: monthlyRate,
@@ -400,6 +510,144 @@ export function computeLoanMetrics(
     max_days_overdue: maxDaysOverdue,
     health_status: healthStatus,
     cycles,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Closing, interest limits and settlement (all built on computeLoanMetrics)
+// ---------------------------------------------------------------------------
+
+const sumInterestCredit = (txs: TransactionRow[]) =>
+  round2(
+    liveTransactions(txs)
+      .filter((t) => t.tx_type === 'REPAYMENT' || t.tx_type === 'WAIVER')
+      .reduce((s, t) => s + Number(t.interest_component), 0)
+  );
+
+/** Principal still owed according to the receipts. */
+export function principalFromTransactions(txs: TransactionRow[]): { lent: number; owed: number } {
+  let lent = 0;
+  let owed = 0;
+  for (const t of liveTransactions(txs)) {
+    const p = Number(t.principal_component);
+    if (t.tx_type === 'DISBURSEMENT' || t.tx_type === 'TOP_UP') {
+      lent = round2(lent + p);
+      owed = round2(owed + p);
+    } else if (t.tx_type === 'REPAYMENT' || t.tx_type === 'WAIVER') {
+      owed = round2(Math.max(0, owed - p));
+    }
+  }
+  return { lent, owed };
+}
+
+/** Months worked out as if the loan were still open (so nothing is hidden by a CLOSED status). */
+function openCycles(loan: LoanRow, txs: TransactionRow[], today: Temporal.PlainDate): InterestCycle[] {
+  return computeLoanMetrics({ ...loan, status: 'ACTIVE', closed_date: '' }, txs, today, 0).cycles;
+}
+
+/**
+ * Loan status by the closing rule: CLOSED only when the principal is fully repaid AND all interest
+ * up to the payoff day is paid or waived. Otherwise ACTIVE.
+ */
+export function settledState(
+  loan: LoanRow,
+  txs: TransactionRow[],
+  today: Temporal.PlainDate
+): { status: 'ACTIVE' | 'CLOSED'; closed_date: string; interest_owed: number } {
+  const live = liveTransactions(txs).sort((a, b) => (a.tx_date === b.tx_date ? a.id - b.id : a.tx_date.localeCompare(b.tx_date)));
+  const { lent, owed } = principalFromTransactions(live);
+  const charged = round2(openCycles(loan, live, today).reduce((s, c) => s + c.interest_amount, 0));
+  const interestOwed = round2(charged - sumInterestCredit(live));
+  if (lent > 0 && owed <= 0.009 && interestOwed <= 0.009) {
+    return { status: 'CLOSED', closed_date: live[live.length - 1].tx_date, interest_owed: interestOwed };
+  }
+  return { status: 'ACTIVE', closed_date: '', interest_owed: interestOwed };
+}
+
+/**
+ * Most interest a new receipt on `date` may carry: unpaid interest of every month that has started by
+ * that date (the running month in full), or, if the receipt clears the principal, interest by days up
+ * to that date. Excess interest is refused, never carried forward silently.
+ */
+export function interestPayableOn(
+  loan: LoanRow,
+  txs: TransactionRow[],
+  date: string,
+  principalPart: number,
+  today: Temporal.PlainDate
+): number {
+  const candidate: TransactionRow = {
+    id: Number.MAX_SAFE_INTEGER, receipt_no: '', loan_id: loan.id, client_id: loan.client_id, tx_type: 'REPAYMENT',
+    tx_date: date, total_amount: principalPart, interest_component: 0, principal_component: principalPart,
+    payment_mode: '', reference_no: '', balance_principal_after: 0, notes: '',
+  };
+  const cycles = openCycles(loan, [...liveTransactions(txs), candidate], today);
+  const charged = cycles.filter((c) => c.period_start <= date).reduce((s, c) => s + c.interest_amount, 0);
+  return round2(Math.max(0, charged - sumInterestCredit(txs)));
+}
+
+export interface SettlementQuote {
+  loan_id: number;
+  loan_code: string;
+  date: string;
+  principal: number;
+  /** Months already due and not fully paid, plus the part month up to the settlement date. */
+  months: Array<{
+    cycle_no: number;
+    period_start: string;
+    due_date: string;
+    principal_basis: number;
+    rate: number;
+    period_days: number;
+    month_days: number;
+    pro_rata: boolean;
+    interest_amount: number;
+    paid_amount: number;
+    unpaid_amount: number;
+  }>;
+  interest_charged: number;
+  interest_paid: number;
+  interest_due: number;
+  /** Interest already received beyond the interest up to this date (not refunded automatically). */
+  interest_excess: number;
+  total: number;
+}
+
+/** What it takes to close the loan on `date`: all principal + interest up to that day (part month by days). */
+export function settlementQuote(
+  loan: LoanRow,
+  txs: TransactionRow[],
+  date: string,
+  today: Temporal.PlainDate
+): SettlementQuote {
+  const { owed } = principalFromTransactions(txs);
+  const candidate: TransactionRow = {
+    id: Number.MAX_SAFE_INTEGER, receipt_no: '', loan_id: loan.id, client_id: loan.client_id, tx_type: 'REPAYMENT',
+    tx_date: date, total_amount: owed, interest_component: 0, principal_component: owed,
+    payment_mode: '', reference_no: '', balance_principal_after: 0, notes: '',
+  };
+  const cycles = openCycles(loan, owed > 0 ? [...liveTransactions(txs), candidate] : liveTransactions(txs), today);
+  const charged = round2(cycles.reduce((s, c) => s + c.interest_amount, 0));
+  const paid = sumInterestCredit(txs);
+  const due = round2(Math.max(0, charged - paid));
+  const rate = Number(loan.monthly_interest_rate);
+  return {
+    loan_id: loan.id,
+    loan_code: loan.loan_code,
+    date,
+    principal: owed,
+    months: cycles
+      .filter((c) => c.unpaid_amount > 0.009 || c.pro_rata)
+      .map((c) => ({
+        cycle_no: c.cycle_no, period_start: c.period_start, due_date: c.due_date, principal_basis: c.principal_basis, rate,
+        period_days: c.period_days, month_days: c.month_days, pro_rata: c.pro_rata,
+        interest_amount: c.interest_amount, paid_amount: c.paid_amount, unpaid_amount: c.unpaid_amount,
+      })),
+    interest_charged: charged,
+    interest_paid: paid,
+    interest_due: due,
+    interest_excess: round2(Math.max(0, paid - charged)),
+    total: round2(owed + due),
   };
 }
 
@@ -433,7 +681,9 @@ export function buildLedgerForLoans(
             loan_id: l.id,
             loan_code: l.loan_code,
             entry_type: 'INTEREST_ACCRUAL',
-            particulars: `Month #${c.cycle_no} Interest Accrued (${l.monthly_interest_rate}%/mo on ${c.principal_basis.toLocaleString('en-IN')})`,
+            particulars: c.pro_rata
+              ? `Month #${c.cycle_no} Interest Accrued (${l.monthly_interest_rate}%/mo on ${c.principal_basis.toLocaleString('en-IN')} × ${c.period_days}/${c.month_days} days)`
+              : `Month #${c.cycle_no} Interest Accrued (${l.monthly_interest_rate}%/mo on ${c.principal_basis.toLocaleString('en-IN')})`,
             receipt_no: '—',
             payment_mode: 'ACCRUAL',
             debit: c.interest_amount,
@@ -453,6 +703,32 @@ export function buildLedgerForLoans(
     const total = round2(Number(tx.total_amount));
     const intPart = round2(Number(tx.interest_component));
     const prinPart = round2(Number(tx.principal_component));
+
+    if (tx.reversed_at) {
+      // Kept on the statement for the record; it no longer changes any balance.
+      rawEvents.push({
+        sortDate: tx.tx_date,
+        sortOrder: 3,
+        seq: tx.id,
+        entry: {
+          id: `TX-${tx.id}`,
+          tx_id: tx.id,
+          date: tx.tx_date,
+          loan_id: tx.loan_id,
+          loan_code: loan.loan_code,
+          entry_type: tx.tx_type,
+          particulars: `REVERSED ${tx.receipt_no} (${total.toLocaleString('en-IN')}) on ${String(tx.reversed_at).slice(0, 10)}${tx.reversal_reason ? ` — ${tx.reversal_reason}` : ''}`,
+          receipt_no: tx.receipt_no,
+          payment_mode: tx.payment_mode,
+          debit: 0,
+          credit: 0,
+          interest_part: 0,
+          principal_part: 0,
+          reversed: true,
+        },
+      });
+      continue;
+    }
 
     if (tx.tx_type === 'DISBURSEMENT' || tx.tx_type === 'TOP_UP') {
       rawEvents.push({

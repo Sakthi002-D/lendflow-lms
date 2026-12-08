@@ -7,74 +7,60 @@ export type SecurityAssetType =
   | 'FD_SHARES'
   | 'OTHER_COLLATERAL';
 
-export type CibilBand = 'EXCELLENT' | 'GOOD' | 'FAIR' | 'POOR' | 'HIGH_RISK' | 'UNCHECKED';
+// ---- Loan edit (corrections with preview + audit history) ----
 
-export interface CibilTradelineItem {
-  account_no: string;
-  lender_name: string;
-  loan_type: string;
-  category: 'SECURED' | 'UNSECURED';
-  status: 'ACTIVE' | 'CLOSED' | 'OVERDUE' | 'WRITTEN_OFF';
-  sanctioned_amount: number;
-  current_balance: number;
-  overdue_amount: number;
-  opened_date: string;
-  closed_date: string | null;
-  late_payment_count: number;
-  max_dpd: '0 DPD' | '30 DPD' | '60 DPD' | '90+ DPD';
+export type LoanEditField =
+  | 'principal_amount'
+  | 'disbursement_date'
+  | 'monthly_interest_rate'
+  | 'interest_type'
+  | 'due_day'
+  | 'maturity_date'
+  | 'loan_category'
+  | 'asset_type'
+  | 'property_identifier'
+  | 'collateral_value'
+  | 'collateral_note'
+  | 'notes';
+
+export type LoanEditChanges = Partial<Record<LoanEditField, string | number>>;
+
+export interface LoanEditSnapshot {
+  status: string;
+  health_status: string;
+  principal_disbursed: number;
+  principal_outstanding: number;
+  accrued_interest_unpaid: number;
+  total_outstanding: number;
+  advance_interest_credit: number;
+  total_interest_paid: number;
+  interest_charged_to_date: number;
+  next_due_date: string | null;
+  next_due_amount: number;
+  overdue_cycles_count: number;
+  first_due_date: string | null;
 }
 
-export interface CibilEnquiryItem {
-  enquiry_date: string;
-  institution: string;
-  loan_purpose: string;
-  enquiry_amount: number;
+export interface LoanEditPreview {
+  loan_id: number;
+  loan_code: string;
+  changes: Array<{ field: LoanEditField; label: string; financial: boolean; old_value: string; new_value: string }>;
+  financial: boolean;
+  before: LoanEditSnapshot;
+  after: LoanEditSnapshot;
+  warnings: string[];
+  unchanged_records: { payments: number; top_ups: number };
 }
 
-export interface CibilReport {
-  pan_number: string;
-  entity_type: string;
-  applicant_name: string;
-  score: number;
-  score_band: Exclude<CibilBand, 'UNCHECKED'>;
-  ecn_control_number: string;
-  total_loans_count: number;
-  active_accounts: number;
-  closed_accounts: number;
-  overdue_accounts: number;
-  written_off_settled_count: number;
-  secured_accounts_count: number;
-  unsecured_accounts_count: number;
-  total_sanctioned_amount: number;
-  total_current_balance: number;
-  total_overdue_amount: number;
-  credit_utilization_pct: number;
-  total_late_payments_count: number;
-  dpd_30_plus_last_12m: number;
-  dpd_60_plus_count: number;
-  dpd_90_plus_npa_count: number;
-  on_time_payment_pct: number;
-  total_enquiries_count: number;
-  enquiries_last_3m: number;
-  enquiries_last_6m: number;
-  enquiries_last_12m: number;
-  oldest_tradeline_years: number;
-  loan_accounts: CibilTradelineItem[];
-  enquiry_history: CibilEnquiryItem[];
-  source: 'BUREAU_API_SANDBOX' | 'LIVE_BUREAU_API' | 'MANUAL_VERIFIED';
-  checked_at: string;
-}
-
-export interface CibilCheckLog {
+export interface LoanChangeLogItem {
   id: number;
-  pan_number: string;
-  applicant_name: string;
-  client_id: number | null;
-  score: number;
-  score_band: CibilBand;
-  source: string;
-  checked_at: string;
-  report: CibilReport | null;
+  changed_at: string;
+  changed_by: string;
+  field: LoanEditField;
+  label: string;
+  old_value: string;
+  new_value: string;
+  reason: string;
 }
 
 export interface MortgagedPropertyItem {
@@ -84,34 +70,6 @@ export interface MortgagedPropertyItem {
   mortgaged_principal: number;
   loans_count: number;
   collateral_note: string;
-}
-
-export interface UnderwritingCheckItem {
-  id: string;
-  label: string;
-  status: 'PASS' | 'WARN' | 'FAIL';
-  detail: string;
-}
-
-export interface EligibilityEvaluation {
-  eligible: boolean;
-  verdict: 'ELIGIBLE' | 'REDUCE_OR_COLLATERALIZE' | 'INELIGIBLE' | 'CIBIL_REQUIRED';
-  pan_number: string;
-  cibil_score: number;
-  cibil_band: CibilBand;
-  loan_category: LoanCategory;
-  asset_type: SecurityAssetType;
-  collateral_value: number;
-  property_identifier: string;
-  requested_amount: number;
-  max_policy_limit: number;
-  existing_exposure_deducted: number;
-  net_available_limit: number;
-  max_allowed_ltv_pct: number;
-  proposed_ltv_pct: number;
-  recommended_monthly_rate: number;
-  summary_message: string;
-  checks: UnderwritingCheckItem[];
 }
 
 export interface PortfolioKPIs {
@@ -134,6 +92,11 @@ export interface PortfolioKPIs {
   due_today_count: number;
   upcoming_count: number;
   unread_reminders_count: number;
+  overdue_loans_count: number;
+  due_today_loans_count: number;
+  total_collected: number;
+  total_principal_repaid: number;
+  total_waived: number;
 }
 
 export interface ClientSummary {
@@ -144,10 +107,9 @@ export interface ClientSummary {
   email: string;
   address: string;
   pan_number: string;
-  cibil_score: number;
-  cibil_band: CibilBand;
-  cibil_checked_at?: string;
-  cibil_report?: CibilReport | null;
+  /** True when a profile photo is stored; photo_version changes with every new photo. */
+  has_photo?: boolean;
+  photo_version?: string | null;
   id_proof_ref: string;
   notes: string;
   created_at: string;
@@ -170,6 +132,15 @@ export interface InterestCycle {
   due_date: string;
   principal_basis: number;
   interest_amount: number;
+  /** Days in this period and in the full month it is measured against; pro_rata = charged by days. */
+  period_days?: number;
+  month_days?: number;
+  pro_rata?: boolean;
+  /** Principal owed at the period start / due date, and principal repaid or topped up within the period. */
+  opening_principal?: number;
+  principal_repaid?: number;
+  top_up?: number;
+  closing_principal?: number;
   paid_amount: number;
   unpaid_amount: number;
   status: 'PAID' | 'OVERDUE' | 'DUE_TODAY' | 'UPCOMING';
@@ -200,11 +171,7 @@ export interface ComputedLoan {
   asset_type: string;
   property_identifier: string;
   collateral_value: number;
-  ltv_limit_percent: number;
   current_ltv_pct: number;
-  cibil_score_at_disbursement: number;
-  policy_override: boolean;
-  override_reason: string;
   principal_disbursed: number;
   principal_outstanding: number;
   monthly_interest_rate: number;
@@ -250,6 +217,59 @@ export interface TransactionItem {
   balance_principal_after: number;
   notes: string;
   created_at?: string;
+  /** Reversed receipts stay on record ('' = not reversed). */
+  reversed_at?: string;
+  reversed_by?: string;
+  reversal_reason?: string;
+}
+
+/** Settlement quote from the server: everything needed to close a loan on a date. */
+export interface SettlementQuote {
+  loan_id: number;
+  loan_code: string;
+  date: string;
+  principal: number;
+  months: Array<{
+    cycle_no: number;
+    period_start: string;
+    due_date: string;
+    principal_basis: number;
+    rate: number;
+    period_days: number;
+    month_days: number;
+    pro_rata: boolean;
+    interest_amount: number;
+    paid_amount: number;
+    unpaid_amount: number;
+  }>;
+  interest_charged: number;
+  interest_paid: number;
+  interest_due: number;
+  interest_excess: number;
+  total: number;
+}
+
+export interface ReversalFigures {
+  status: 'ACTIVE' | 'CLOSED';
+  principal_outstanding: number;
+  accrued_interest_unpaid: number;
+  total_outstanding: number;
+  total_interest_paid: number;
+  next_due_date: string | null;
+  next_due_amount: number;
+}
+
+export interface ReversalPreview {
+  receipt_no: string;
+  tx_type: string;
+  tx_date: string;
+  total_amount: number;
+  interest_component: number;
+  principal_component: number;
+  loan_code: string;
+  before: ReversalFigures;
+  after: ReversalFigures;
+  reopens_loan: boolean;
 }
 
 export interface ReminderItem {
@@ -289,6 +309,7 @@ export interface LedgerEntry {
   running_interest: number;
   running_total: number;
   tx_id?: number;
+  reversed?: boolean;
 }
 
 export interface BootstrapData {
@@ -300,6 +321,5 @@ export interface BootstrapData {
   loans: ComputedLoan[];
   transactions: TransactionItem[];
   reminders: ReminderItem[];
-  recent_cibil_checks: CibilCheckLog[];
   mortgaged_properties: MortgagedPropertyItem[];
 }

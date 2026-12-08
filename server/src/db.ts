@@ -245,6 +245,12 @@ const SCHEMA_SQL = `
   ALTER TABLE clients ADD COLUMN IF NOT EXISTS cibil_band TEXT DEFAULT '';
   ALTER TABLE clients ADD COLUMN IF NOT EXISTS cibil_report_json TEXT DEFAULT '';
   ALTER TABLE clients ADD COLUMN IF NOT EXISTS cibil_checked_at TEXT DEFAULT '';
+  -- Client profile photo (path under uploads/, '' = no photo). See migrations/004_client_photo.sql.
+  ALTER TABLE clients ADD COLUMN IF NOT EXISTS photo_rel_path TEXT NOT NULL DEFAULT '';
+  -- Receipt reversal (receipt kept, marked reversed). See migrations/005_receipt_reversal.sql.
+  ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reversed_at TEXT NOT NULL DEFAULT '';
+  ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reversed_by TEXT NOT NULL DEFAULT '';
+  ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reversal_reason TEXT NOT NULL DEFAULT '';
 
   ALTER TABLE loans ADD COLUMN IF NOT EXISTS loan_category TEXT NOT NULL DEFAULT 'UNSECURED';
   ALTER TABLE loans ADD COLUMN IF NOT EXISTS asset_type TEXT DEFAULT 'NONE';
@@ -261,6 +267,19 @@ const SCHEMA_SQL = `
     username TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW()
+  );
+
+  -- Loan edit audit trail (see migrations/003_loan_change_log.sql).
+  CREATE TABLE IF NOT EXISTS loan_change_log (
+    id SERIAL PRIMARY KEY,
+    loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    loan_code TEXT NOT NULL,
+    changed_at TIMESTAMPTZ DEFAULT NOW(),
+    changed_by TEXT NOT NULL DEFAULT '',
+    field TEXT NOT NULL,
+    old_value TEXT NOT NULL DEFAULT '',
+    new_value TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT ''
   );
 `;
 

@@ -1,5 +1,7 @@
+
 import React, { useEffect, useRef, useState } from 'react';
-import { CalendarDays, MoreVertical, Paperclip, PlusCircle, User } from 'lucide-react';
+import { CalendarDays, MessageCircle, MoreVertical, Paperclip, Pencil, PlusCircle, User } from 'lucide-react';
+import { loanMessage, normalizePhone, whatsappLink } from '../contact';
 import type { ComputedLoan } from '../types';
 import { formatMoney, formatPlainDate } from '../api';
 
@@ -11,6 +13,9 @@ interface LoansListProps {
   onDocs: (loan: ComputedLoan) => void;
   onTopUp: (loan: ComputedLoan) => void;
   onOpenClient: (clientId: number) => void;
+  onEdit: (loan: ComputedLoan) => void;
+  /** Business name used in the WhatsApp reminder. */
+  business: string;
 }
 
 const DOT: Record<ComputedLoan['health_status'], string> = {
@@ -51,7 +56,9 @@ const RowMenu: React.FC<{
   onDocs: LoansListProps['onDocs'];
   onTopUp: LoansListProps['onTopUp'];
   onOpenClient: LoansListProps['onOpenClient'];
-}> = ({ loan, onSchedule, onDocs, onTopUp, onOpenClient }) => {
+  onEdit: LoansListProps['onEdit'];
+  business: string;
+}> = ({ loan, onSchedule, onDocs, onTopUp, onOpenClient, onEdit, business }) => {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -96,6 +103,9 @@ const RowMenu: React.FC<{
           role="menu"
           className="absolute right-0 z-20 mt-1 w-52 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >
+          <button type="button" role="menuitem" className={item} onClick={run(() => onEdit(loan))}>
+            <Pencil className="h-4 w-4 text-slate-400" /> Edit loan
+          </button>
           <button type="button" role="menuitem" className={item} onClick={run(() => onSchedule(loan))}>
             <CalendarDays className="h-4 w-4 text-slate-400" /> Interest schedule
           </button>
@@ -107,6 +117,19 @@ const RowMenu: React.FC<{
               <PlusCircle className="h-4 w-4 text-slate-400" /> Top-up principal
             </button>
           )}
+          {/* WhatsApp reminder (disabled when the phone number is not valid) */}
+          {(() => {
+            const phone = normalizePhone(loan.client_phone);
+            return phone && loan.status === 'ACTIVE' ? (
+              <a role="menuitem" className={item} href={whatsappLink(phone, loanMessage(loan, business))} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}>
+                <MessageCircle className="h-4 w-4 text-slate-400" /> WhatsApp reminder
+              </a>
+            ) : (
+              <button type="button" role="menuitem" disabled title={phone ? 'Loan is closed' : 'No valid phone number'} className={`${item} cursor-not-allowed opacity-40`}>
+                <MessageCircle className="h-4 w-4 text-slate-400" /> WhatsApp reminder
+              </button>
+            );
+          })()}
           <button type="button" role="menuitem" className={item} onClick={run(() => onOpenClient(loan.client_id))}>
             <User className="h-4 w-4 text-slate-400" /> Open client
           </button>
@@ -124,6 +147,8 @@ export const LoansList: React.FC<LoansListProps> = ({
   onDocs,
   onTopUp,
   onOpenClient,
+  onEdit,
+  business,
 }) => (
   <div className="lf-card">
     {/* Column labels */}
@@ -204,7 +229,7 @@ export const LoansList: React.FC<LoansListProps> = ({
               ) : (
                 <span className="w-[66px]" aria-hidden />
               )}
-              <RowMenu loan={loan} onSchedule={onSchedule} onDocs={onDocs} onTopUp={onTopUp} onOpenClient={onOpenClient} />
+              <RowMenu loan={loan} onSchedule={onSchedule} onDocs={onDocs} onTopUp={onTopUp} onOpenClient={onOpenClient} onEdit={onEdit} business={business} />
             </div>
           </li>
         );

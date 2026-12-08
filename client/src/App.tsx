@@ -43,12 +43,12 @@ import {
   Mail,
   CreditCard,
   MapPin,
+  Pencil,
 } from 'lucide-react';
 import type {
   BootstrapData,
   ClientSummary,
   ComputedLoan,
-  EligibilityEvaluation,
   LedgerEntry,
   LoanCategory,
   ReminderItem,
@@ -66,8 +66,9 @@ import {
   getSession,
   logout,
   onSessionChange,
-  previewNextMonthlyDueDate,
+  previewFirstPeriod,
   setApiBaseUrl,
+  withDuplicateConfirm,
 } from './api';
 import type { AuthSession } from './api';
 import { LoginScreen } from './components/LoginScreen';
@@ -78,11 +79,6 @@ import {
 } from './exports';
 import { triggerDeviceReminders } from './notifications';
 import { ProcessedScanPayload, processScannedFile } from './scanUtils';
-import {
-  EligibilityCheckerView,
-  PrefillLoanDisbursement,
-  getCibilBandBadgeClass,
-} from './components/EligibilityCheckerView';
 import { DOC_CATEGORIES, LoanDocumentsModal, formatCategoryLabel } from './components/LoanDocumentsModal';
 import { ModalDialog } from './components/ModalDialog';
 import { ToastMessage, ToastStack } from './components/ToastStack';
@@ -90,8 +86,17 @@ import { Home } from './components/Home';
 import { MoreView } from './components/MoreView';
 import { EmptyState } from './components/EmptyState';
 import { LoansList } from './components/LoansList';
+import { EditLoanModal } from './components/EditLoanModal';
+import { CameraCapture } from './components/CameraCapture';
+import { AvatarPhoto, ProfilePhoto } from './components/ClientPhoto';
+import { WhatsAppButton } from './components/WhatsAppButton';
+import { SettlementModal } from './components/SettlementModal';
+import { GlobalSearch } from './components/GlobalSearch';
+import { clientChecks, clientMessage } from './contact';
+import { ClientContactFields } from './components/ClientContactFields';
+import { CollateralAttachments } from './components/CollateralAttachments';
 
-type NavTab = 'dashboard' | 'eligibility' | 'clients' | 'loans' | 'reminders' | 'settings';
+type NavTab = 'dashboard' | 'clients' | 'loans' | 'reminders' | 'settings';
 
 interface ClientEditorFormProps {
   editingClient: ClientSummary | null;
@@ -99,9 +104,11 @@ interface ClientEditorFormProps {
   submitting: boolean;
   onSubmit: React.FormEventHandler<HTMLFormElement>;
   onCancel: () => void;
+  clients: ClientSummary[];
+  onOpenClient: (id: number) => void;
 }
 
-const ClientEditorForm: React.FC<ClientEditorFormProps> = ({ editingClient, prefill, submitting, onSubmit, onCancel }) => (
+const ClientEditorForm: React.FC<ClientEditorFormProps> = ({ editingClient, prefill, submitting, onSubmit, onCancel, clients, onOpenClient }) => (
   <form onSubmit={onSubmit} method="POST" action="/api/clients">
     <div className="lf-field">
       <label htmlFor="client-name" className="lf-label">Client Full Name *</label>
@@ -109,18 +116,13 @@ const ClientEditorForm: React.FC<ClientEditorFormProps> = ({ editingClient, pref
       <div className="lf-error-msg">Please enter the client&apos;s full name.</div>
     </div>
 
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div className="lf-field">
-        <label htmlFor="client-phone" className="lf-label">Mobile / Phone Number *</label>
-        <input id="client-phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" required defaultValue={editingClient?.phone || ''} className="lf-input" />
-        <div className="lf-error-msg">Phone number is required.</div>
-      </div>
-      <div className="lf-field">
-        <label htmlFor="client-pan" className="lf-label">PAN Number (for CIBIL Score API)</label>
-        <input id="client-pan" name="pan_number" type="text" maxLength={10} pattern="^[A-Za-z]{5}[0-9]{4}[A-Za-z]{1}$" defaultValue={editingClient?.pan_number || prefill?.pan || ''} placeholder="ABCPS4412K" autoCorrect="off" autoCapitalize="characters" spellCheck={false} className="lf-input font-mono uppercase" />
-        <div className="lf-error-msg">Enter a valid 10-character Indian PAN (e.g. ABCPS4412K).</div>
-      </div>
-    </div>
+    <ClientContactFields
+      initialPhone={editingClient?.phone || ''}
+      initialPan={editingClient?.pan_number || prefill?.pan || ''}
+      clients={clients}
+      editingId={editingClient?.id}
+      onOpenClient={onOpenClient}
+    />
 
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div className="lf-field">
@@ -246,8 +248,10 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
   const [preselectedLoanClientId, setPreselectedLoanClientId] = useState<number | null>(null);
 
   const [paymentLoan, setPaymentLoan] = useState<ComputedLoan | null>(null);
+  const [settleLoan, setSettleLoan] = useState<ComputedLoan | null>(null);
   const [topUpLoan, setTopUpLoan] = useState<ComputedLoan | null>(null);
   const [scheduleLoan, setScheduleLoan] = useState<ComputedLoan | null>(null);
+  const [editLoan, setEditLoan] = useState<ComputedLoan | null>(null);
   const [docsModalLoan, setDocsModalLoan] = useState<ComputedLoan | null>(null);
   const [lastCreatedTx, setLastCreatedTx] = useState<TransactionItem | null>(null);
   const [confirmResetMode, setConfirmResetMode] = useState<'CLEAR' | 'DEMO' | null>(null);
@@ -309,74 +313,32 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
   const [loanNotes, setLoanNotes] = useState<string>('');
   const [newLoanScans, setNewLoanScans] = useState<ProcessedScanPayload[]>([]);
   const [newLoanDocCat, setNewLoanDocCat] = useState<string>('PROMISSORY_NOTE');
+  const [newLoanCameraOpen, setNewLoanCameraOpen] = useState(false);
 
-  // Inline CIBIL & Pre-Disbursement Eligibility state inside Lend New Loan modal
-  const [modalPanInput, setModalPanInput] = useState<string>('');
-  const [modalCheckingCibil, setModalCheckingCibil] = useState(false);
-  const [modalEligibility, setModalEligibility] = useState<EligibilityEvaluation | null>(null);
-  const [loanPolicyOverride, setLoanPolicyOverride] = useState(false);
-  const [loanOverrideReason, setLoanOverrideReason] = useState('');
-
-  const openNewLoanModal = (clientId?: number, prefill?: PrefillLoanDisbursement) => {
+  const openNewLoanModal = (clientId?: number) => {
     setClientPageOpen(false);
     const todayIso = data?.today || new Date().toISOString().slice(0, 10);
-    const resolvedClientId = prefill?.clientId || clientId || data?.clients[0]?.id || '';
-    const clientObj = data?.clients.find((c) => String(c.id) === String(resolvedClientId));
+    const resolvedClientId = clientId || data?.clients[0]?.id || '';
     setPreselectedLoanClientId(Number(resolvedClientId) || null);
     setLoanClientId(String(resolvedClientId));
-    setModalPanInput(clientObj?.pan_number || '');
-    setLoanCategory(prefill?.loanCategory || 'UNSECURED');
-    setLoanAssetType(
-      prefill?.assetType && prefill.assetType !== 'NONE' ? prefill.assetType : 'PROPERTY_MORTGAGE'
-    );
-    setLoanPropertyId(prefill?.propertyIdentifier || '');
-    setLoanCollateralValue(prefill?.collateralValue ? String(prefill.collateralValue) : '');
-    setLoanPrincipal(prefill?.principal ? String(prefill.principal) : '');
-    setLoanRate(prefill?.monthlyRate ? String(prefill.monthlyRate) : '2.0');
+    setLoanCategory('UNSECURED');
+    setLoanAssetType('PROPERTY_MORTGAGE');
+    setLoanPropertyId('');
+    setLoanCollateralValue('');
+    setLoanPrincipal('');
+    setLoanRate('2.0');
     setLoanInterestType('REDUCING');
     setLoanDisbDate(todayIso);
     setLoanDueDay(String(Number(todayIso.split('-')[2] || 1)));
     setLoanMaturityDate('');
     setLoanMode('BANK_TRANSFER');
     setLoanRefNo('');
-    setLoanCollateral(prefill?.collateralNote || '');
+    setLoanCollateral('');
     setLoanNotes('');
     setNewLoanScans([]);
     setNewLoanDocCat('PROMISSORY_NOTE');
-    setLoanPolicyOverride(false);
-    setLoanOverrideReason('');
     setLoanModalOpen(true);
   };
-
-  useEffect(() => {
-    if (!loanModalOpen || !loanClientId) {
-      setModalEligibility(null);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      api
-        .checkEligibility({
-          client_id: Number(loanClientId),
-          loan_category: loanCategory,
-          asset_type: loanCategory === 'SECURED' ? loanAssetType : 'NONE',
-          collateral_value: loanCategory === 'SECURED' ? Number(loanCollateralValue || 0) : 0,
-          property_identifier: loanCategory === 'SECURED' ? loanPropertyId : '',
-          requested_amount: Number(loanPrincipal || 0),
-        })
-        .then(setModalEligibility)
-        .catch(() => {});
-    }, 150);
-    return () => window.clearTimeout(timer);
-  }, [
-    loanModalOpen,
-    loanClientId,
-    loanCategory,
-    loanAssetType,
-    loanCollateralValue,
-    loanPropertyId,
-    loanPrincipal,
-    data,
-  ]);
 
   useEffect(() => {
     if (loanModalOpen) window.scrollTo({ top: 0 });
@@ -502,6 +464,16 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
       id_proof_ref: String(fd.get('id_proof_ref') || ''),
       notes: String(fd.get('notes') || ''),
     };
+    // Format and duplicate checks (the fields already show the reason inline).
+    const form = e.currentTarget;
+    const saveAnyway = form.dataset.saveAnyway === '1';
+    delete form.dataset.saveAnyway;
+    const chk = clientChecks(payload.phone, payload.pan_number, data?.clients || [], editingClient?.id);
+    if (chk.phoneError || chk.panError || chk.panOwner) return;
+    if (chk.phoneOwner && !saveAnyway) {
+      document.getElementById('client-phone-dup')?.focus();
+      return;
+    }
     setSubmitting(true);
     try {
       if (editingClient) {
@@ -509,20 +481,9 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
         pushToast(`Updated client ${payload.full_name}`);
       } else {
         const created = await api.createClient(payload);
-        if (panRaw && /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(panRaw)) {
-          await api
-            .checkCibil({
-              pan_number: panRaw,
-              client_id: created.id,
-              applicant_name: created.full_name,
-              phone: created.phone,
-            })
-            .catch(() => {});
-        }
         pushToast(`Added client ${created.full_name} (${created.code})`);
         if (loanModalOpen) {
           setLoanClientId(String(created.id));
-          setModalPanInput(panRaw);
         }
       }
       setClientModalOpen(false);
@@ -534,27 +495,6 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
       pushToast(err?.message || 'Failed to save client', 'error');
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleModalInlineCibilCheck = async () => {
-    const cleanedPan = modalPanInput.toUpperCase().replace(/\s+/g, '').trim();
-    if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(cleanedPan)) {
-      pushToast('Enter a valid 10-character PAN (e.g. ABCPS4412K).', 'error');
-      return;
-    }
-    setModalCheckingCibil(true);
-    try {
-      const res = await api.checkCibil({
-        pan_number: cleanedPan,
-        client_id: loanClientId ? Number(loanClientId) : undefined,
-      });
-      pushToast(`Verified PAN ${res.report.pan_number} • CIBIL ${res.report.score} (${res.report.score_band})`);
-      await refreshData();
-    } catch (err: any) {
-      pushToast(err?.message || 'CIBIL check failed', 'error');
-    } finally {
-      setModalCheckingCibil(false);
     }
   };
 
@@ -578,26 +518,38 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
         reference_no: loanRefNo,
         collateral_note: loanCollateral,
         notes: loanNotes,
-        policy_override: loanPolicyOverride,
-        override_reason: loanOverrideReason,
       });
 
+      // The loan is saved at this point. A failed upload is reported, but the form closes so the
+      // loan is never submitted (and created) twice; missing files can be added from Documents.
+      let failedDocs = 0;
       for (const scan of newLoanScans) {
-        await api.uploadLoanDocument(createdLoan.id, {
-          doc_category: scan.doc_category,
-          title: scan.title,
-          file_name: scan.file_name,
-          mime_type: scan.mime_type,
-          data_base64: scan.data_base64,
-        });
+        try {
+          await api.uploadLoanDocument(createdLoan.id, {
+            doc_category: scan.doc_category,
+            title: scan.title,
+            file_name: scan.file_name,
+            mime_type: scan.mime_type,
+            data_base64: scan.data_base64,
+          });
+        } catch {
+          failedDocs += 1;
+        }
       }
 
       setLoanModalOpen(false);
-      pushToast(
-        newLoanScans.length > 0
-          ? `${loanCategory} Loan ${createdLoan.loan_code} disbursed with ${newLoanScans.length} scanned doc(s)!`
-          : `New ${loanCategory.toLowerCase()} loan ${createdLoan.loan_code} disbursed & ledger updated!`
-      );
+      if (failedDocs > 0) {
+        pushToast(
+          `Loan ${createdLoan.loan_code} was saved, but ${failedDocs} of ${newLoanScans.length} document(s) did not upload. Add them from the loan's Documents.`,
+          'error'
+        );
+      } else {
+        pushToast(
+          newLoanScans.length > 0
+            ? `${loanCategory} Loan ${createdLoan.loan_code} disbursed with ${newLoanScans.length} scanned doc(s)!`
+            : `New ${loanCategory.toLowerCase()} loan ${createdLoan.loan_code} disbursed & ledger updated!`
+        );
+      }
       setNewLoanScans([]);
       await refreshData();
     } catch (err: any) {
@@ -612,15 +564,19 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
     if (!paymentLoan) return;
     setSubmitting(true);
     try {
-      const created = (await api.recordPayment(paymentLoan.id, {
-        tx_date: payDate,
-        interest_component: Number(payInterest || 0),
-        principal_component: Number(payPrincipal || 0),
-        tx_type: payType,
-        payment_mode: payMode,
-        reference_no: payRefNo,
-        notes: payNotes,
-      })) as TransactionItem;
+      const created = (await withDuplicateConfirm((allowDuplicate) =>
+        api.recordPayment(paymentLoan.id, {
+          tx_date: payDate,
+          interest_component: Number(payInterest || 0),
+          principal_component: Number(payPrincipal || 0),
+          tx_type: payType,
+          payment_mode: payMode,
+          reference_no: payRefNo,
+          notes: payNotes,
+          allow_duplicate: allowDuplicate,
+        })
+      )) as TransactionItem | null;
+      if (!created) return; // user chose not to record the duplicate
 
       const enrichedTx: TransactionItem = {
         ...created,
@@ -649,13 +605,17 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
     const fd = new FormData(e.currentTarget);
     setSubmitting(true);
     try {
-      await api.recordTopUp(topUpLoan.id, {
-        tx_date: String(fd.get('tx_date') || data?.today),
-        amount: Number(fd.get('amount') || 0),
-        payment_mode: String(fd.get('payment_mode') || 'BANK_TRANSFER'),
-        reference_no: String(fd.get('reference_no') || ''),
-        notes: String(fd.get('notes') || ''),
-      });
+      const done = await withDuplicateConfirm((allowDuplicate) =>
+        api.recordTopUp(topUpLoan.id, {
+          tx_date: String(fd.get('tx_date') || data?.today),
+          amount: Number(fd.get('amount') || 0),
+          payment_mode: String(fd.get('payment_mode') || 'BANK_TRANSFER'),
+          reference_no: String(fd.get('reference_no') || ''),
+          notes: String(fd.get('notes') || ''),
+          allow_duplicate: allowDuplicate,
+        })
+      );
+      if (!done) return; // user chose not to record the duplicate
       setTopUpLoan(null);
       pushToast(`Principal top-up added to ${topUpLoan.loan_code}`);
       await refreshData();
@@ -700,18 +660,8 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
         lender_phone: String(fd.get('lender_phone') || ''),
         currency_symbol: String(fd.get('currency_symbol') || '₹'),
         upcoming_reminder_days: String(fd.get('upcoming_reminder_days') || '7'),
-        cibil_min_unsecured: String(fd.get('cibil_min_unsecured') || '650'),
-        unsecured_limit_excellent: String(fd.get('unsecured_limit_excellent') || '500000'),
-        unsecured_limit_good: String(fd.get('unsecured_limit_good') || '300000'),
-        unsecured_limit_fair: String(fd.get('unsecured_limit_fair') || '100000'),
-        property_ltv_excellent: String(fd.get('property_ltv_excellent') || '70'),
-        property_ltv_good: String(fd.get('property_ltv_good') || '60'),
-        property_ltv_fair: String(fd.get('property_ltv_fair') || '50'),
-        property_ltv_subprime: String(fd.get('property_ltv_subprime') || '40'),
-        cibil_live_api_url: String(fd.get('cibil_live_api_url') || ''),
-        cibil_live_api_key: String(fd.get('cibil_live_api_key') || ''),
       });
-      pushToast('Settings & credit policy limits saved!');
+      pushToast('Settings saved');
       await refreshData();
     } catch (err: any) {
       pushToast(err?.message || 'Failed to save settings', 'error');
@@ -863,14 +813,13 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
     { id: 'settings', label: 'More', shortLabel: 'More', icon: <Settings className="w-5 h-5" /> },
   ];
 
-  // Eligibility and Reminders pages are reached from "More"; highlight More while on them.
-  const navActive: NavTab = activeTab === 'eligibility' || activeTab === 'reminders' ? 'settings' : activeTab;
+  // The Reminders page is reached from "More"; highlight More while on it.
+  const navActive: NavTab = activeTab === 'reminders' ? 'settings' : activeTab;
   const pageTitles: Record<NavTab, string> = {
     dashboard: 'Home',
     clients: 'Clients',
     loans: 'Loans',
     settings: 'More',
-    eligibility: 'Eligibility & CIBIL',
     reminders: 'All reminders',
   };
 
@@ -883,6 +832,14 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
       setSelectedClientId(null);
       setClientLedgerData(null);
     }
+  };
+
+  // Open another client's page from the client form (duplicate PAN / phone links).
+  const openExistingClient = (id: number) => {
+    setEditingClient(null);
+    setPrefillNewClientPan(null);
+    handleNavSelect('clients');
+    loadClientDetail(id);
   };
 
   const openClientPage = (client: ClientSummary | null = null, prefill: { pan: string; name: string } | null = null) => {
@@ -1032,7 +989,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
         {/* Mobile / Android Top App Bar */}
         <header className="sticky top-0 z-20 bg-white/90 dark:bg-slate-900/90 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 py-3 lg:px-8 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            {(loanModalOpen || clientPageOpen || activeTab === 'eligibility' || activeTab === 'reminders') && (
+            {(loanModalOpen || clientPageOpen || activeTab === 'reminders') && (
               <button
                 type="button"
                 onClick={() => {
@@ -1066,6 +1023,12 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
           </div>
 
           <div className="flex items-center gap-2">
+            <GlobalSearch
+              clients={data.clients}
+              loans={data.loans}
+              onOpenClient={(id) => { handleNavSelect('clients'); loadClientDetail(id); }}
+              onOpenLoan={setScheduleLoan}
+            />
             <button
               type="button"
               onClick={() => openNewLoanModal()}
@@ -1139,9 +1102,6 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
               onChange={(e) => {
                 const nextId = e.target.value;
                 setLoanClientId(nextId);
-                const found = data.clients.find((c) => String(c.id) === nextId);
-                setModalPanInput(found?.pan_number || '');
-                setLoanPolicyOverride(false);
               }}
               className="lf-input"
             >
@@ -1150,108 +1110,11 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
               </option>
               {data.clients.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.full_name} ({c.code} • {c.cibil_score >= 300 ? `CIBIL ${c.cibil_score}` : 'No CIBIL'})
+                  {c.full_name} ({c.code})
                 </option>
               ))}
             </select>
 
-            {/* Inline Borrower PAN & CIBIL Score Verification Bar */}
-            {loanClientId && (() => {
-              const selectedClient = data.clients.find((c) => String(c.id) === String(loanClientId));
-              if (!selectedClient) return null;
-              if (selectedClient.cibil_score >= 300) {
-                return (
-                  <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    <span
-                      className={`px-2 py-0.5 rounded-full font-semibold border ${getCibilBandBadgeClass(
-                        selectedClient.cibil_band
-                      )}`}
-                    >
-                      CIBIL {selectedClient.cibil_score}
-                    </span>
-                  </div>
-                );
-              }
-              const rep = selectedClient.cibil_report;
-              return (
-                <div className="mt-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                      {selectedClient.cibil_score >= 300 ? (
-                        <>
-                          <span className="font-mono font-semibold">{selectedClient.pan_number || 'PAN Linked'}</span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full font-bold border ${getCibilBandBadgeClass(
-                              selectedClient.cibil_band
-                            )}`}
-                          >
-                            CIBIL {selectedClient.cibil_score} ({selectedClient.cibil_band})
-                          </span>
-                        </>
-                      ) : (
-                        <span className="text-amber-700 dark:text-amber-400 font-semibold">
-                          CIBIL Score unchecked — verify borrower PAN before disbursing:
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        maxLength={10}
-                        value={modalPanInput}
-                        onChange={(e) => setModalPanInput(e.target.value.toUpperCase())}
-                        placeholder="PAN e.g. ABCPS4412K"
-                        aria-label="Borrower PAN for CIBIL check"
-                        autoCorrect="off"
-                        autoCapitalize="characters"
-                        spellCheck={false}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs uppercase w-32"
-                      />
-                      <button
-                        type="button"
-                        disabled={modalCheckingCibil}
-                        onClick={handleModalInlineCibilCheck}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold text-xs whitespace-nowrap"
-                      >
-                        {modalCheckingCibil
-                          ? 'Checking...'
-                          : selectedClient.cibil_score >= 300
-                          ? 'Refresh CIBIL'
-                          : 'Check CIBIL'}
-                      </button>
-                    </div>
-                  </div>
-
-                  {rep && (
-                    <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/80 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-                      <span>
-                        Bureau Loans: <strong>{rep.total_loans_count} Total</strong> ({rep.active_accounts} Active,{' '}
-                        {rep.closed_accounts} Closed)
-                      </span>
-                      <span>
-                        Total Loan Amt: <strong>{formatMoney(rep.total_sanctioned_amount, currency)}</strong>
-                      </span>
-                      <span
-                        className={
-                          rep.total_late_payments_count > 0
-                            ? 'text-red-600 dark:text-red-400 font-semibold'
-                            : 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                        }
-                      >
-                        Late Payments: {rep.total_late_payments_count} ({rep.on_time_payment_pct}% on-time)
-                      </span>
-                      <span>
-                        Credit Enquiries: <strong>{rep.enquiries_last_6m} in 6m</strong> ({rep.total_enquiries_count}{' '}
-                        total)
-                      </span>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1306,6 +1169,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                 name="disbursement_date"
                 type="date"
                 required
+                max={data.today}
                 value={loanDisbDate}
                 onChange={(e) => {
                   setLoanDisbDate(e.target.value);
@@ -1357,9 +1221,21 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   {formatMoney(liveMonthlyInterestPreview, currency)} / month
                 </strong>
               </div>
-              <div className="text-emerald-800 dark:text-emerald-300">
-                1st Due Date: <strong>{previewNextMonthlyDueDate(loanDisbDate, Number(loanDueDay))}</strong>
-              </div>
+              {(() => {
+                const fp = previewFirstPeriod(loanDisbDate, Number(loanDueDay), Number(loanPrincipal), Number(loanRate));
+                if (!fp) return null;
+                return (
+                  <div className="w-full text-emerald-800 dark:text-emerald-300 sm:w-auto">
+                    1st Due Date: <strong>{formatPlainDate(fp.dueIso)}</strong>
+                    {fp.proRata && (
+                      <div className="mt-1">
+                        First period {fp.days} days: {formatMoney(Number(loanPrincipal), currency)} × {loanRate}% × {fp.days}/{fp.monthDays} days ={' '}
+                        <strong>{formatMoney(fp.interest, currency)}</strong>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -1381,7 +1257,6 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   checked={loanCategory === 'SECURED'}
                   onChange={(e) => {
                     setLoanCategory(e.target.checked ? 'SECURED' : 'UNSECURED');
-                    setLoanPolicyOverride(false);
                   }}
                   className="peer sr-only"
                 />
@@ -1485,144 +1360,17 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                     </div>
                   </div>
                 )}
+
+                <CollateralAttachments
+                  assetType={loanAssetType}
+                  items={newLoanScans}
+                  onAdd={(items) => setNewLoanScans((prev) => [...prev, ...items])}
+                  onRemove={(id) => setNewLoanScans((prev) => prev.filter((p) => p.id !== id))}
+                  pushToast={pushToast}
+                />
               </div>
             )}
           </div>
-
-          {/* Live Pre-Disbursement Eligibility Gate */}
-          {modalEligibility &&
-            ((Number(loanPrincipal) > 0 && !modalEligibility.eligible) || loanCategory === 'SECURED') && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={`mb-4 p-3.5 rounded-xl border text-xs space-y-2.5 ${
-                modalEligibility.eligible
-                  ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800'
-                  : modalEligibility.verdict === 'REDUCE_OR_COLLATERALIZE'
-                  ? 'bg-amber-50/80 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800'
-                  : 'bg-red-50/80 dark:bg-red-950/40 border-red-300 dark:border-red-800'
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-bold text-sm flex items-center gap-1.5">
-                  {modalEligibility.eligible ? (
-                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                  ) : (
-                    <ShieldAlert className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
-                  )}
-                  <span>
-                    Pre-Disbursement Gate:{' '}
-                    {modalEligibility.verdict === 'ELIGIBLE'
-                      ? 'ELIGIBLE FOR DISBURSEMENT'
-                      : modalEligibility.verdict === 'REDUCE_OR_COLLATERALIZE'
-                      ? 'EXCEEDS LIMIT — REDUCE OR ADD COLLATERAL'
-                      : modalEligibility.verdict === 'CIBIL_REQUIRED'
-                      ? 'PAN CIBIL CHECK REQUIRED'
-                      : 'INELIGIBLE BY CREDIT POLICY'}
-                  </span>
-                </div>
-
-                <div className="font-semibold">
-                  Net Eligible Cap:{' '}
-                  <strong className="text-sm">{formatMoney(modalEligibility.net_available_limit, currency)}</strong>
-                  {modalEligibility.loan_category === 'SECURED' && modalEligibility.max_allowed_ltv_pct > 0 && (
-                    <span className="text-slate-500 ml-1">
-                      (Max {modalEligibility.max_allowed_ltv_pct}% LTV • Proposed {modalEligibility.proposed_ltv_pct}%)
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <p className="text-slate-700 dark:text-slate-300">{modalEligibility.summary_message}</p>
-
-              {/* Progress utilization bar using native <progress class="lf-progress"> */}
-              {modalEligibility.max_policy_limit > 0 && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-                    <span>
-                      {modalEligibility.loan_category === 'SECURED'
-                        ? `Cumulative Property / Collateral Utilization (Prior Mortgaged: ${formatMoney(modalEligibility.existing_exposure_deducted, currency)})`
-                        : `Unsecured CIBIL Cap Utilization (Active Unsecured: ${formatMoney(modalEligibility.existing_exposure_deducted, currency)})`}
-                    </span>
-                    <span className="font-mono font-semibold">
-                      {formatMoney(
-                        modalEligibility.existing_exposure_deducted + Number(loanPrincipal || 0),
-                        currency
-                      )}{' '}
-                      / {formatMoney(modalEligibility.max_policy_limit, currency)}
-                    </span>
-                  </div>
-                  <progress
-                    aria-label="Credit limit utilization"
-                    className={`lf-progress ${
-                      modalEligibility.eligible ? 'lf-progress--emerald' : 'lf-progress--red'
-                    }`}
-                    value={Math.min(
-                      modalEligibility.max_policy_limit,
-                      modalEligibility.existing_exposure_deducted + Number(loanPrincipal || 0)
-                    )}
-                    max={modalEligibility.max_policy_limit}
-                  />
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2">
-                {!modalEligibility.eligible && modalEligibility.net_available_limit > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setLoanPrincipal(String(modalEligibility.net_available_limit))}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
-                  >
-                    Cap Principal to {formatMoney(modalEligibility.net_available_limit, currency)}
-                  </button>
-                )}
-                {!modalEligibility.eligible && modalEligibility.loan_category === 'UNSECURED' && (
-                  <button
-                    type="button"
-                    onClick={() => setLoanCategory('SECURED')}
-                    className="px-2.5 py-1 rounded-lg border border-emerald-600 text-emerald-800 dark:text-emerald-300 font-semibold"
-                  >
-                    Switch to Secured (Collateral / Mortgage)
-                  </button>
-                )}
-                {modalEligibility.recommended_monthly_rate > 0 &&
-                  Number(loanRate) !== modalEligibility.recommended_monthly_rate && (
-                    <button
-                      type="button"
-                      onClick={() => setLoanRate(String(modalEligibility.recommended_monthly_rate))}
-                      className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
-                    >
-                      Apply Suggested Rate ({modalEligibility.recommended_monthly_rate}%/mo)
-                    </button>
-                  )}
-              </div>
-
-              {!modalEligibility.eligible && (
-                <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
-                  <label className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={loanPolicyOverride}
-                      onChange={(e) => setLoanPolicyOverride(e.target.checked)}
-                      className="accent-amber-600 w-4 h-4"
-                    />
-                    <span>Approve Disbursement with Lender Policy Override (logged on loan record)</span>
-                  </label>
-                  {loanPolicyOverride && (
-                    <input
-                      type="text"
-                      required
-                      value={loanOverrideReason}
-                      onChange={(e) => setLoanOverrideReason(e.target.value)}
-                      placeholder="Enter override justification (e.g. Personal guarantor / additional plot deed held)"
-                      aria-label="Policy override reason"
-                      className="lf-input text-xs"
-                    />
-                  )}
-                </div>
-              )}
-            </div>
-          )}
 
           <details className="group mb-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-colors open:border-emerald-700/40 dark:border-slate-700 dark:bg-slate-900/60">
             <summary className="flex cursor-pointer select-none list-none items-center justify-between gap-4 px-4 py-4 marker:hidden sm:px-5 [&::-webkit-details-marker]:hidden">
@@ -1736,31 +1484,28 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
               </div>
 
               <div className="flex items-center gap-2">
-                <div>
-                  <input
-                    id="new-loan-camera-scan"
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={async (e) => {
-                      if (!e.target.files?.length) return;
-                      const item = await processScannedFile(
-                        e.target.files[0],
-                        'ENHANCED_SCAN',
-                        newLoanDocCat
-                      );
+                <button
+                  type="button"
+                  onClick={() => setNewLoanCameraOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                >
+                  <Camera className="w-3.5 h-3.5" /> Camera Scan
+                </button>
+                <CameraCapture
+                  open={newLoanCameraOpen}
+                  title="Scan document"
+                  hint="Fit the whole page inside the frame, then tap the button"
+                  documentGuide
+                  onClose={() => setNewLoanCameraOpen(false)}
+                  onCapture={async (file) => {
+                    try {
+                      const item = await processScannedFile(file, 'ENHANCED_SCAN', newLoanDocCat);
                       setNewLoanScans((prev) => [...prev, item]);
-                      e.target.value = '';
-                    }}
-                    className="visually-hidden"
-                  />
-                  <label
-                    htmlFor="new-loan-camera-scan"
-                    className="lf-file-trigger inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5" /> Camera Scan
-                  </label>
-                </div>
+                    } catch (err: any) {
+                      pushToast(err?.message || 'Could not process the photo', 'error');
+                    }
+                  }}
+                />
 
                 <div>
                   <input
@@ -1851,17 +1596,11 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
             </button>
             <button
               type="submit"
-              disabled={
-                submitting ||
-                data.clients.length === 0 ||
-                Boolean(modalEligibility && !modalEligibility.eligible && !loanPolicyOverride)
-              }
+              disabled={submitting || data.clients.length === 0}
               className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold"
             >
               {submitting
                 ? 'Disbursing...'
-                : loanPolicyOverride && modalEligibility && !modalEligibility.eligible
-                ? `Override & Disburse ${loanPrincipal ? formatMoney(Number(loanPrincipal), currency) : ''}`
                 : `Disburse Loan ${loanPrincipal ? formatMoney(Number(loanPrincipal), currency) : ''}`}
             </button>
           </div>
@@ -1885,21 +1624,6 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
               }}
               onViewAllClients={() => handleNavSelect('clients')}
               onOpenReminders={() => handleNavSelect('reminders')}
-              onOpenEligibility={() => handleNavSelect('eligibility')}
-            />
-          )}
-
-          {/* ==================== TAB 1B: PRE-DISBURSEMENT ELIGIBILITY & PAN CIBIL API ==================== */}
-          {!loanModalOpen && activeTab === 'eligibility' && (
-            <EligibilityCheckerView
-              data={data}
-              currency={currency}
-              onRefresh={refreshData}
-              pushToast={pushToast}
-              onProceedToDisburse={(prefill) => openNewLoanModal(prefill.clientId, prefill)}
-              onQuickCreateClientWithPan={(pan, name) => {
-                openClientPage(null, { pan, name });
-              }}
             />
           )}
 
@@ -1929,7 +1653,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                     {editingClient ? `Client details · ${editingClient.code}` : 'Borrower details'}
                   </h3>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Required fields are marked with an asterisk. PAN is used for the CIBIL lookup when provided.
+                    Required fields are marked with an asterisk.
                   </p>
                 </div>
                 <ClientEditorForm
@@ -1938,6 +1662,8 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   submitting={submitting}
                   onSubmit={handleSaveClient}
                   onCancel={() => { setClientPageOpen(false); setEditingClient(null); setPrefillNewClientPan(null); }}
+                  clients={data.clients}
+                  onOpenClient={openExistingClient}
                 />
               </div>
             </section>
@@ -2054,6 +1780,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                             <div className="flex items-center gap-3">
                               <span className="lf-avatar">
                                 {c.full_name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] || '').join('').toUpperCase() || 'CL'}
+                                {c.has_photo && <AvatarPhoto clientId={c.id} version={c.photo_version} />}
                                 {/* Status dot: overdue / active / settled */}
                                 <span
                                   aria-hidden
@@ -2076,13 +1803,6 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                                   )}
                                 </div>
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                                  {c.cibil_score >= 300 ? (
-                                    <span className={`rounded border px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums ${getCibilBandBadgeClass(c.cibil_band)}`}>
-                                      CIBIL {c.cibil_score}
-                                    </span>
-                                  ) : (
-                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium leading-none text-slate-500 dark:bg-slate-800 dark:text-slate-400">No CIBIL</span>
-                                  )}
                                   <span className="whitespace-nowrap">
                                     {c.code} · {c.phone}
                                     {c.pan_number ? ` · PAN ${c.pan_number}` : ''}
@@ -2234,7 +1954,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                 </div>
               ) : (
                 <>
-                  {/* Client profile: identity, contact details and credit bureau snapshot */}
+                  {/* Client profile: identity and contact details */}
                   {(() => {
                     const c = clientLedgerData.client;
                     const activeLoans = clientLedgerData.loans.filter((l) => l.status === 'ACTIVE');
@@ -2244,7 +1964,6 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                       .slice(0, 2)
                       .map((w) => w[0]!.toUpperCase())
                       .join('');
-                    const bureau = c.cibil_report;
                     const metaItem = 'inline-flex min-w-0 items-center gap-1.5';
                     const balances = [
                       {
@@ -2280,30 +1999,25 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                       <>
                         <div className="lf-card p-5 sm:p-6">
                           <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                            <div aria-hidden className="lf-avatar h-14 w-14 text-lg ring-4 ring-[#FFBB00]/25">
-                              {initials || '?'}
-                            </div>
+                            <ProfilePhoto
+                              clientId={c.id}
+                              clientName={c.full_name}
+                              initials={initials}
+                              hasPhoto={Boolean(c.has_photo)}
+                              version={c.photo_version}
+                              onChanged={refreshData}
+                              pushToast={pushToast}
+                            />
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
                                 <h2 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{c.full_name}</h2>
                                 <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-500 dark:bg-white/5 dark:text-slate-400">
                                   {c.code}
                                 </span>
-                                {c.cibil_score >= 300 ? (
-                                  <span
-                                    className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${getCibilBandBadgeClass(c.cibil_band)}`}
-                                  >
-                                    CIBIL {c.cibil_score} · {c.cibil_band}
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleNavSelect('eligibility')}
-                                    className="rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-xs font-medium text-slate-600 hover:border-[#FFBB00] hover:text-slate-900 dark:border-white/20 dark:text-slate-300 dark:hover:text-white"
-                                  >
-                                    Check CIBIL →
-                                  </button>
-                                )}
+                                <WhatsAppButton
+                                  phone={c.phone}
+                                  message={clientMessage(c.full_name, clientLedgerData.loans, data.settings.business_name || 'us')}
+                                />
                               </div>
                               <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-slate-500 dark:text-slate-400">
                                 {c.phone && (
@@ -2334,52 +2048,6 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                             </div>
                           </div>
 
-                          {bureau && (
-                            <div className="mt-5 border-t border-slate-100 pt-4 dark:border-white/10">
-                              <div className="mb-3 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                                Credit bureau snapshot
-                              </div>
-                              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-                                <div>
-                                  <dt className="text-xs text-slate-500 dark:text-slate-400">Bureau loans</dt>
-                                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">
-                                    {bureau.total_loans_count}
-                                    <span className="ml-1 font-normal text-slate-500 dark:text-slate-400">
-                                      ({bureau.active_accounts} active · {bureau.closed_accounts} closed)
-                                    </span>
-                                  </dd>
-                                </div>
-                                <div>
-                                  <dt className="text-xs text-slate-500 dark:text-slate-400">Total sanctioned</dt>
-                                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">
-                                    {formatMoney(bureau.total_sanctioned_amount, currency)}
-                                  </dd>
-                                </div>
-                                <div>
-                                  <dt className="text-xs text-slate-500 dark:text-slate-400">On-time payments</dt>
-                                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">
-                                    {bureau.on_time_payment_pct}%
-                                    <span
-                                      className={`ml-1 font-normal ${
-                                        bureau.total_late_payments_count > 0 ? 'text-amber-800 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'
-                                      }`}
-                                    >
-                                      ({bureau.total_late_payments_count} late)
-                                    </span>
-                                  </dd>
-                                </div>
-                                <div>
-                                  <dt className="text-xs text-slate-500 dark:text-slate-400">Enquiries (6 months)</dt>
-                                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">
-                                    {bureau.enquiries_last_6m}
-                                    <span className="ml-1 font-normal text-slate-500 dark:text-slate-400">
-                                      of {bureau.total_enquiries_count} total
-                                    </span>
-                                  </dd>
-                                </div>
-                              </dl>
-                            </div>
-                          )}
                         </div>
 
                         {/* Balances: four calm tiles, the receivable one marked with the brand yellow */}
@@ -2436,16 +2104,13 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                             <p className="text-xs text-slate-500 mt-1">
                               Disbursed {formatPlainDate(loan.disbursement_date)} • {loan.monthly_interest_rate}%/mo (
                               {loan.interest_type === 'REDUCING' ? 'Reducing' : 'Fixed'})
-                              {loan.cibil_score_at_disbursement > 0
-                                ? ` • Disb CIBIL: ${loan.cibil_score_at_disbursement}`
-                                : ''}
                             </p>
                             {loan.loan_category === 'SECURED' && (loan.property_identifier || loan.collateral_value > 0) && (
                               <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium mt-0.5 flex items-center gap-1 flex-wrap">
                                 <Building2 className="w-3 h-3 shrink-0" />
                                 {loan.property_identifier ? `Property ID: ${loan.property_identifier}` : 'Collateral'}
                                 {loan.collateral_value > 0
-                                  ? ` • Valued ${formatMoney(loan.collateral_value, currency)} (Cap ${loan.ltv_limit_percent}% LTV)`
+                                  ? ` • Valued ${formatMoney(loan.collateral_value, currency)}`
                                   : ''}
                               </p>
                             )}
@@ -2468,6 +2133,14 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                               className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:underline"
                             >
                               {loan.cycles.length} Cycles
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditLoan(loan)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              Edit
                             </button>
                             <button
                               type="button"
@@ -2601,7 +2274,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                 {[
                   { label: 'Active loans', value: kpis.active_loans_count.toLocaleString(), hint: `${data.loans.length} in total`, icon: Wallet, alert: false },
                   { label: 'Principal outstanding', value: formatMoney(kpis.total_principal_outstanding, currency), hint: `Secured ${formatMoney(kpis.secured_principal_outstanding, currency)}`, icon: Landmark, alert: false },
-                  { label: 'Overdue / due today', value: (kpis.overdue_count + kpis.due_today_count).toLocaleString(), hint: `${kpis.overdue_count} overdue · ${kpis.due_today_count} today`, icon: Clock, alert: kpis.overdue_count + kpis.due_today_count > 0 },
+                  { label: 'Overdue / due today', value: (kpis.overdue_loans_count + kpis.due_today_loans_count).toLocaleString(), hint: `${kpis.overdue_loans_count} overdue · ${kpis.due_today_loans_count} today (loans)`, icon: Clock, alert: kpis.overdue_loans_count + kpis.due_today_loans_count > 0 },
                   { label: 'Interest this month', value: formatMoney(kpis.monthly_expected_interest_run_rate, currency), hint: 'Expected from active loans', icon: TrendingUp, alert: false },
                 ].map((item) => (
                   <div key={item.label} className="lf-card lf-card-lift min-w-0 p-5">
@@ -2690,6 +2363,8 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   onSchedule={setScheduleLoan}
                   onDocs={setDocsModalLoan}
                   onTopUp={setTopUpLoan}
+                  onEdit={setEditLoan}
+                  business={data.settings.business_name || 'us'}
                   onOpenClient={(id) => {
                     setActiveTab('clients');
                     loadClientDetail(id);
@@ -2853,7 +2528,6 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
               filteredTransactions={filteredTransactions}
               submitting={submitting}
               onSaveSettings={handleSaveSettings}
-              onOpenEligibility={() => setActiveTab('eligibility')}
               onRefresh={refreshData}
               onConfirmReset={setConfirmResetMode}
               pushToast={pushToast}
@@ -2901,7 +2575,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
           setPrefillNewClientPan(null);
         }}
         title={editingClient ? `Edit Client (${editingClient.code})` : 'Add New Borrower / Client'}
-        subtitle="Track all loans, PAN CIBIL credit score, monthly interest dues, and outstanding balances."
+        subtitle="Track all loans, monthly interest dues, and outstanding balances."
       >
         <form onSubmit={handleSaveClient} method="POST" action="/api/clients">
           <div className="lf-field">
@@ -2921,44 +2595,15 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
             <div className="lf-error-msg">Please enter the client&apos;s full name.</div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="lf-field">
-              <label htmlFor="client-phone" className="lf-label">
-                Mobile / Phone Number *
-              </label>
-              <input
-                id="client-phone"
-                name="phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                required
-                defaultValue={editingClient?.phone || ''}
-                className="lf-input"
-              />
-              <div className="lf-error-msg">Phone number is required.</div>
-            </div>
-
-            <div className="lf-field">
-              <label htmlFor="client-pan" className="lf-label">
-                PAN Number (for CIBIL Score API)
-              </label>
-              <input
-                id="client-pan"
-                name="pan_number"
-                type="text"
-                maxLength={10}
-                pattern="^[A-Za-z]{5}[0-9]{4}[A-Za-z]{1}$"
-                defaultValue={editingClient?.pan_number || prefillNewClientPan?.pan || ''}
-                placeholder="ABCPS4412K"
-                autoCorrect="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-                className="lf-input font-mono uppercase"
-              />
-              <div className="lf-error-msg">Enter a valid 10-character Indian PAN (e.g. ABCPS4412K).</div>
-            </div>
-          </div>
+          <ClientContactFields
+            key={`${editingClient?.id ?? 'new'}-${clientModalOpen}`}
+            initialPhone={editingClient?.phone || ''}
+            initialPan={editingClient?.pan_number || prefillNewClientPan?.pan || ''}
+            clients={data.clients}
+            editingId={editingClient?.id}
+            onOpenClient={openExistingClient}
+            gridClass="grid grid-cols-1 sm:grid-cols-2 gap-3"
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="lf-field">
@@ -3080,12 +2725,13 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
               <button
                 type="button"
                 onClick={() => {
-                  setPayInterest(String(paymentLoan.accrued_interest_unpaid));
-                  setPayPrincipal(String(paymentLoan.principal_outstanding));
+                  const l = paymentLoan;
+                  setPaymentLoan(null);
+                  setSettleLoan(l);
                 }}
                 className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold border border-slate-200 dark:border-slate-700"
               >
-                Full Settlement ({formatMoney(paymentLoan.total_outstanding, currency)})
+                Settle &amp; close loan…
               </button>
             </div>
 
@@ -3155,6 +2801,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   name="tx_date"
                   type="date"
                   required
+                  max={data.today}
                   value={payDate}
                   onChange={(e) => setPayDate(e.target.value)}
                   className="lf-input"
@@ -3237,6 +2884,29 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
           </form>
         )}
       </ModalDialog>
+
+      <SettlementModal
+        loan={settleLoan}
+        currency={currency}
+        today={data.today}
+        paymentModes={PAYMENT_MODES}
+        onClose={() => setSettleLoan(null)}
+        onSettled={(receipt, message) => {
+          setSettleLoan(null);
+          pushToast(message);
+          if (receipt) {
+            setLastCreatedTx({
+              ...receipt,
+              total_amount: Number(receipt.total_amount),
+              interest_component: Number(receipt.interest_component),
+              principal_component: Number(receipt.principal_component),
+              balance_principal_after: Number(receipt.balance_principal_after),
+            });
+          }
+          refreshData();
+        }}
+        onError={(message) => pushToast(message, 'error')}
+      />
 
       {/* ==================== MODAL 4: INSTANT RECEIPT READY PROMPT ==================== */}
       <ModalDialog
@@ -3340,6 +3010,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                 name="tx_date"
                 type="date"
                 required
+                max={data.today}
                 defaultValue={data.today}
                 className="lf-input"
               />
@@ -3393,6 +3064,16 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
         )}
       </ModalDialog>
 
+      {/* ==================== EDIT LOAN (corrections with preview + history) ==================== */}
+      <EditLoanModal
+        loan={editLoan}
+        transactions={data.transactions}
+        currency={currency}
+        onClose={() => setEditLoan(null)}
+        onSaved={refreshData}
+        pushToast={pushToast}
+      />
+
       {/* ==================== MODAL 6: LOAN MONTHLY CYCLE SCHEDULE ==================== */}
       <ModalDialog
         open={Boolean(scheduleLoan)}
@@ -3403,10 +3084,24 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
             ? `${scheduleLoan.client_name} • ${scheduleLoan.monthly_interest_rate}%/mo (${scheduleLoan.interest_type})`
             : undefined
         }
-        maxWidthClass="max-w-2xl"
+        maxWidthClass="max-w-6xl"
       >
         {scheduleLoan && (
           <div className="space-y-4">
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  const l = scheduleLoan;
+                  setScheduleLoan(null);
+                  setEditLoan(l);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold dark:border-slate-700"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit loan
+              </button>
+            </div>
             <div className="grid grid-cols-3 gap-2.5 text-xs">
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800">
                 <div className="text-slate-500">Principal Out</div>
@@ -3428,26 +3123,38 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
               </div>
             </div>
 
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {scheduleLoan.interest_type === 'FIXED'
+                ? 'Fixed: each month is charged on all money lent (original + top-ups). Principal repayments do not reduce it.'
+                : 'Reducing: each month is charged on the principal owed at its start. A repayment lowers interest from the next month (from that month if paid on the due date).'}
+            </p>
+
             <div className="table-wrapper border border-slate-200 dark:border-slate-800">
               <table
                 className="lf-table"
                 style={
                   {
-                    '--label-2': '"Due Date"',
-                    '--label-3': '"Basis Principal"',
+                    '--label-2': '"Period"',
+                    '--label-3': '"Opening principal"',
                     '--label-4': '"Interest"',
-                    '--label-5': '"Unpaid"',
-                    '--label-6': '"Status"',
+                    '--label-5': '"Paid"',
+                    '--label-6': '"Unpaid"',
+                    '--label-7': '"Principal repaid / top-up"',
+                    '--label-8': '"Closing principal"',
+                    '--label-9': '"Status"',
                   } as React.CSSProperties
                 }
               >
                 <thead>
                   <tr>
-                    <th>Cycle</th>
-                    <th>Due Date</th>
-                    <th>Basis Principal</th>
+                    <th>Month</th>
+                    <th>Period</th>
+                    <th>Opening principal</th>
                     <th>Interest</th>
+                    <th>Paid</th>
                     <th>Unpaid</th>
+                    <th>Principal repaid / top-up</th>
+                    <th>Closing principal</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -3455,11 +3162,43 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   {scheduleLoan.cycles.map((c) => (
                     <tr key={c.cycle_no}>
                       <th>Month #{c.cycle_no}</th>
-                      <td className="text-xs whitespace-nowrap">{formatPlainDate(c.due_date)}</td>
-                      <td>{formatMoney(c.principal_basis, currency)}</td>
-                      <td className="font-semibold">{formatMoney(c.interest_amount, currency)}</td>
-                      <td className={c.unpaid_amount > 0 ? 'font-bold text-red-600' : 'text-slate-400'}>
+                      <td className="text-xs">
+                        <span className="whitespace-nowrap">{formatPlainDate(c.period_start)}</span>
+                        {' → '}
+                        <span className="whitespace-nowrap font-semibold">{formatPlainDate(c.due_date)}</span>
+                      </td>
+                      <td className="tabular-nums">
+                        {c.opening_principal !== undefined ? formatMoney(c.opening_principal, currency) : '—'}
+                      </td>
+                      <td>
+                        <div>
+                          <div className="font-semibold tabular-nums">{formatMoney(c.interest_amount, currency)}</div>
+                          <div className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                            {formatMoney(c.principal_basis, currency)} × {scheduleLoan.monthly_interest_rate}%
+                            {c.pro_rata && <> × {c.period_days}/{c.month_days} days</>}
+                          </div>
+                        </div>
+                      </td>
+                      <td className={`tabular-nums ${c.paid_amount > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400'}`}>
+                        {formatMoney(c.paid_amount, currency)}
+                      </td>
+                      <td className={`tabular-nums ${c.unpaid_amount > 0 ? 'font-bold text-red-600' : 'text-slate-400'}`}>
                         {formatMoney(c.unpaid_amount, currency)}
+                      </td>
+                      <td className="text-xs tabular-nums">
+                        {!c.principal_repaid && !c.top_up ? (
+                          <span className="text-slate-400">—</span>
+                        ) : (
+                          <div>
+                            {c.principal_repaid ? (
+                              <div className="text-emerald-700 dark:text-emerald-400">− {formatMoney(c.principal_repaid, currency)} repaid</div>
+                            ) : null}
+                            {c.top_up ? <div className="text-sky-700 dark:text-sky-400">+ {formatMoney(c.top_up, currency)} top-up</div> : null}
+                          </div>
+                        )}
+                      </td>
+                      <td className="tabular-nums font-semibold">
+                        {c.closing_principal !== undefined ? formatMoney(c.closing_principal, currency) : '—'}
                       </td>
                       <td>
                         <span

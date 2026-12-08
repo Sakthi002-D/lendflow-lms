@@ -415,6 +415,13 @@ dialog::backdrop {
     color: #6b6b66;
     text-align: start;
   }
+  .lf-table tbody td:nth-child(9)::before {
+    content: var(--label-9, "") ": ";
+    font-weight: 600;
+    font-size: 0.79rem;
+    color: #6b6b66;
+    text-align: start;
+  }
 }
 
 /* --- Modern Web Guidance: Native <progress> Bar Styling --- */

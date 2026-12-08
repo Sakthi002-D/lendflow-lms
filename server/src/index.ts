@@ -5,7 +5,25 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Temporal } from 'temporal-polyfill';
+import crypto from 'node:crypto';
 import { getDb, clearAllPortfolioData, seedSamplePortfolio, uploadsDir } from './db.js';
+import type { Db } from './db.js';
+import {
+  HttpError,
+  assertPrincipalTimeline,
+  findRecentDuplicate,
+  generateNextCode,
+  parseAmount,
+  parseIsoDate,
+  parseRate,
+  positiveId,
+  recalculateLoanPrincipalState,
+  removeUnreferencedFiles,
+  resolveUploadPath,
+  sendError,
+  text,
+  writeTransaction,
+} from './ledger-ops.js';
 import { corsOptions, ensureAdminUser, registerAuthRoutes, requireAuth } from './auth.js';
 import {
   LoanRow,
@@ -14,20 +32,15 @@ import {
   buildLedgerForLoans,
   buildReminders,
   getTodayPlainDate,
+  interestPayableOn,
+  liveTransactions,
+  principalFromTransactions,
   round2,
+  settledState,
+  settlementQuote,
 } from './engine.js';
-import {
-  CibilReport,
-  EligibilityEvaluation,
-  LoanCategory,
-  SecurityAssetType,
-  checkCibilByPan,
-  enrichCibilReport,
-  evaluateLoanEligibility,
-  getCibilBand,
-  normalizePan,
-  validatePan,
-} from './credit.js';
+import { LoanCategory, SECURITY_ASSET_TYPES, SecurityAssetType, normalizePan, validatePan } from './pan.js';
+import { applyLoanEdit, fieldLabel, previewLoanEdit } from './loan-edit.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -80,154 +93,68 @@ function extractPanFromText(rawText: string): string {
   return match ? match[1] : '';
 }
 
-function safeParseCibilReport(
-  rawJson?: string,
-  fallback?: { pan?: string; score?: number; name?: string }
-): CibilReport | null {
-  if (rawJson) {
-    try {
-      const parsed = JSON.parse(rawJson) as Partial<CibilReport>;
-      const enriched = enrichCibilReport(parsed);
-      if (enriched) return enriched;
-    } catch {
-      // fall through to fallback
-    }
-  }
-  if (fallback && fallback.score && fallback.score >= 300) {
-    return enrichCibilReport({
-      pan_number: fallback.pan || 'ABCPS4412K',
-      score: fallback.score,
-      applicant_name: fallback.name || 'Borrower',
-    });
-  }
+// Settings kept in the database from the removed CIBIL / eligibility feature. They are not
+// deleted, but they are no longer sent to the app (one of them held an API key).
+const RETIRED_SETTING_KEYS = new Set([
+  'cibil_min_unsecured',
+  'unsecured_limit_excellent',
+  'unsecured_limit_good',
+  'unsecured_limit_fair',
+  'property_ltv_excellent',
+  'property_ltv_good',
+  'property_ltv_fair',
+  'property_ltv_subprime',
+  'other_collateral_ltv_bonus',
+  'cibil_live_api_url',
+  'cibil_live_api_key',
+]);
+
+function publicSettings(settings: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(settings).filter(([k]) => !RETIRED_SETTING_KEYS.has(k)));
+}
+
+/** Client row without the retired CIBIL columns (the columns and their data stay in the database). */
+function withoutCibil<T extends Record<string, unknown>>(row: T): Omit<T, 'cibil_score' | 'cibil_band' | 'cibil_report_json' | 'cibil_checked_at'> {
+  const { cibil_score: _s, cibil_band: _b, cibil_report_json: _r, cibil_checked_at: _c, ...rest } = row;
+  return rest;
+}
+
+/** Client as sent to the app: no CIBIL columns, no storage path; has_photo / photo_version instead. */
+function publicClient(row: Record<string, unknown>) {
+  const { photo_rel_path: photoPath, ...rest } = withoutCibil(row);
+  const p = typeof photoPath === 'string' ? photoPath : '';
+  return { ...rest, has_photo: p !== '', photo_version: p ? path.basename(p).replace(/\.[^.]+$/, '') : null };
+}
+
+const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+
+/** Recognises JPEG / PNG / WebP by their first bytes (the declared type is not trusted). */
+function photoKind(buf: Buffer): { ext: string; mime: string } | null {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: 'jpg', mime: 'image/jpeg' };
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { ext: 'png', mime: 'image/png' };
+  if (buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
   return null;
 }
 
-async function loadSettingsMap(): Promise<Record<string, string>> {
+/** Removes old profile photo files that no client row references any more (call after commit). */
+async function removeUnreferencedPhotos(relPaths: Array<string | null | undefined>): Promise<void> {
   const db = await getDb();
-  const res = await db.query<{ key: string; value: string }>(`SELECT key, value FROM settings`);
-  const settings: Record<string, string> = {};
-  for (const r of res.rows) {
-    settings[r.key] = r.value;
+  for (const rel of [...new Set(relPaths.filter((p): p is string => Boolean(p)))]) {
+    try {
+      const refs = await db.query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM clients WHERE photo_rel_path = $1`, [rel]);
+      if (Number(refs.rows[0]?.n ?? 0) > 0) continue;
+      const abs = resolveUploadPath(rel);
+      if (abs && fs.existsSync(abs)) fs.unlinkSync(abs);
+    } catch (err) {
+      console.error('Could not remove old client photo:', (err as Error)?.message ?? 'unknown');
+    }
   }
-  return settings;
 }
 
-async function runServerEligibilityCheck(params: {
-  client_id?: number;
-  pan_number?: string;
-  cibil_score?: number;
-  loan_category: LoanCategory;
-  asset_type: SecurityAssetType;
-  collateral_value: number;
-  property_identifier?: string;
-  requested_amount: number;
-  today?: Temporal.PlainDate;
-}): Promise<EligibilityEvaluation> {
-  const db = await getDb();
-  const settings = await loadSettingsMap();
-  const today = params.today || getTodayPlainDate();
-  const upcomingDays = Number(settings.upcoming_reminder_days || 7);
-
-  let resolvedPan = normalizePan(params.pan_number || '');
-  let resolvedScore = Number(params.cibil_score || 0);
-  let clientExistingUnsecured = 0;
-  let clientExistingSecured = 0;
-  let clientHasOverdue = false;
-
-  if (params.client_id && Number(params.client_id) > 0) {
-    const cRes = await db.query<ClientDbRow>(`SELECT * FROM clients WHERE id = $1`, [Number(params.client_id)]);
-    if (cRes.rows.length > 0) {
-      const client = cRes.rows[0];
-      if (!resolvedPan) {
-        resolvedPan = normalizePan(client.pan_number || extractPanFromText(client.id_proof_ref));
-      }
-      if (!resolvedScore && client.cibil_score > 0) {
-        resolvedScore = Number(client.cibil_score);
-      }
-
-      const activeLoansRes = await db.query<LoanRow>(
-        `SELECT * FROM loans WHERE client_id = $1 AND status = 'ACTIVE'`,
-        [client.id]
-      );
-      const txRes = await db.query<TransactionRow>(
-        `SELECT * FROM transactions WHERE client_id = $1 ORDER BY tx_date ASC, id ASC`,
-        [client.id]
-      );
-      const txsByLoan = new Map<number, TransactionRow[]>();
-      for (const tx of txRes.rows) {
-        const arr = txsByLoan.get(tx.loan_id) || [];
-        arr.push(tx);
-        txsByLoan.set(tx.loan_id, arr);
-      }
-
-      for (const l of activeLoansRes.rows) {
-        const m = computeLoanMetrics(l, txsByLoan.get(l.id) || [], today, upcomingDays);
-        if (m.loan_category === 'SECURED') {
-          clientExistingSecured = round2(clientExistingSecured + m.principal_outstanding);
-        } else {
-          clientExistingUnsecured = round2(clientExistingUnsecured + m.principal_outstanding);
-        }
-        if (m.health_status === 'OVERDUE') {
-          clientHasOverdue = true;
-        }
-      }
-    }
-  } else if (resolvedPan) {
-    // Also check if a client with this PAN already exists in our book
-    const matchRes = await db.query<ClientDbRow>(
-      `SELECT * FROM clients WHERE UPPER(TRIM(pan_number)) = $1 LIMIT 1`,
-      [resolvedPan]
-    );
-    if (matchRes.rows.length > 0) {
-      const client = matchRes.rows[0];
-      if (!resolvedScore && client.cibil_score > 0) {
-        resolvedScore = Number(client.cibil_score);
-      }
-      const activeLoansRes = await db.query<LoanRow>(
-        `SELECT * FROM loans WHERE client_id = $1 AND status = 'ACTIVE'`,
-        [client.id]
-      );
-      for (const l of activeLoansRes.rows) {
-        const prin = round2(Number(l.principal_outstanding));
-        if (l.loan_category === 'SECURED') {
-          clientExistingSecured = round2(clientExistingSecured + prin);
-        } else {
-          clientExistingUnsecured = round2(clientExistingUnsecured + prin);
-        }
-      }
-    }
-  }
-
-  // Check if the same property/collateral identifier already has active mortgaged principal ("merged/mortgaged property limit")
-  let existingMortgagedOnSameProperty = 0;
-  const trimmedPropId = String(params.property_identifier || '').trim();
-  if (params.loan_category === 'SECURED' && trimmedPropId) {
-    const propRes = await db.query<{ sum_prin: string }>(
-      `SELECT COALESCE(SUM(principal_outstanding), 0)::text AS sum_prin
-       FROM loans
-       WHERE status = 'ACTIVE'
-         AND loan_category = 'SECURED'
-         AND LOWER(TRIM(property_identifier)) = LOWER(TRIM($1))`,
-      [trimmedPropId]
-    );
-    existingMortgagedOnSameProperty = round2(Number(propRes.rows[0]?.sum_prin || 0));
-  }
-
-  return evaluateLoanEligibility({
-    pan_number: resolvedPan,
-    cibil_score: resolvedScore,
-    loan_category: params.loan_category === 'SECURED' ? 'SECURED' : 'UNSECURED',
-    asset_type: params.asset_type || 'NONE',
-    collateral_value: Number(params.collateral_value || 0),
-    property_identifier: trimmedPropId,
-    requested_amount: Number(params.requested_amount || 0),
-    client_existing_unsecured_principal: clientExistingUnsecured,
-    client_existing_secured_principal: clientExistingSecured,
-    client_has_internal_overdue: clientHasOverdue,
-    existing_mortgaged_on_same_property: existingMortgagedOnSameProperty,
-    settings,
-  });
+/** Loan row without the retired eligibility columns (kept in the database, not sent to the app). */
+function withoutRetiredLoanFields<T extends Record<string, unknown>>(row: T) {
+  const { ltv_limit_percent: _l, cibil_score_at_disbursement: _c, policy_override: _p, override_reason: _o, ...rest } = row;
+  return rest;
 }
 
 function getLanAddresses(): string[] {
@@ -242,68 +169,6 @@ function getLanAddresses(): string[] {
     }
   }
   return ips;
-}
-
-async function generateNextCode(
-  prefix: string,
-  table: 'clients' | 'loans' | 'transactions',
-  column: string,
-  padLen: number,
-  startBase = 1
-): Promise<string> {
-  const db = await getDb();
-  const res = await db.query<{ max_id: number | null }>(`SELECT MAX(id) AS max_id FROM ${table}`);
-  let seq = (res.rows[0]?.max_id ?? 0) + startBase;
-  // Ensure uniqueness even if rows were imported or out-of-order
-  while (true) {
-    const candidate = `${prefix}${String(seq).padStart(padLen, '0')}`;
-    const check = await db.query(`SELECT 1 FROM ${table} WHERE ${column} = $1`, [candidate]);
-    if (check.rows.length === 0) return candidate;
-    seq += 1;
-  }
-}
-
-async function recalculateLoanPrincipalState(loanId: number): Promise<void> {
-  const db = await getDb();
-  const loanRes = await db.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId]);
-  if (loanRes.rows.length === 0) return;
-
-  const txRes = await db.query<TransactionRow>(
-    `SELECT * FROM transactions WHERE loan_id = $1 ORDER BY tx_date ASC, id ASC`,
-    [loanId]
-  );
-
-  let disbursed = 0;
-  let outstanding = 0;
-  let lastDate = loanRes.rows[0].disbursement_date;
-
-  for (const tx of txRes.rows) {
-    const p = Number(tx.principal_component);
-    if (tx.tx_type === 'DISBURSEMENT' || tx.tx_type === 'TOP_UP') {
-      disbursed = round2(disbursed + p);
-      outstanding = round2(outstanding + p);
-    } else if (tx.tx_type === 'REPAYMENT' || tx.tx_type === 'WAIVER') {
-      outstanding = round2(Math.max(0, outstanding - p));
-    }
-    lastDate = tx.tx_date;
-    await db.query(`UPDATE transactions SET balance_principal_after = $1 WHERE id = $2`, [
-      outstanding,
-      tx.id,
-    ]);
-  }
-
-  const newStatus = outstanding <= 0.009 && disbursed > 0 ? 'CLOSED' : 'ACTIVE';
-  const closedDate = newStatus === 'CLOSED' ? lastDate : '';
-
-  await db.query(
-    `UPDATE loans
-     SET principal_disbursed = $1,
-         principal_outstanding = $2,
-         status = $3,
-         closed_date = $4
-     WHERE id = $5`,
-    [disbursed, outstanding, newStatus, closedDate, loanId]
-  );
 }
 
 app.get('/api/health', (_req, res) => {
@@ -415,19 +280,10 @@ app.get('/api/bootstrap', async (req, res) => {
         .sort();
 
       const resolvedPan = normalizePan(c.pan_number || extractPanFromText(c.id_proof_ref));
-      const score = Number(c.cibil_score || 0);
-      const band = c.cibil_band || getCibilBand(score);
 
       return {
-        ...c,
+        ...publicClient(c as unknown as Record<string, unknown>),
         pan_number: resolvedPan,
-        cibil_score: score,
-        cibil_band: band,
-        cibil_report: safeParseCibilReport(c.cibil_report_json, {
-          pan: resolvedPan,
-          score,
-          name: c.full_name,
-        }),
         active_loans_count: activeLoans.length,
         total_loans_count: cLoans.length,
         principal_borrowed: principalBorrowed,
@@ -504,39 +360,11 @@ app.get('/api/bootstrap', async (req, res) => {
       }, 0)
     );
 
-    const cibilChecksRes = await db.query<{
-      id: number;
-      pan_number: string;
-      applicant_name: string;
-      client_id: number | null;
-      score: number;
-      score_band: string;
-      source: string;
-      report_json: string;
-      checked_at: string;
-    }>(`SELECT * FROM cibil_checks ORDER BY id DESC LIMIT 15`);
-
-    const recentCibilChecks = cibilChecksRes.rows.map((r) => ({
-      id: r.id,
-      pan_number: r.pan_number,
-      applicant_name: r.applicant_name,
-      client_id: r.client_id,
-      score: r.score,
-      score_band: r.score_band,
-      source: r.source,
-      checked_at: r.checked_at,
-      report: safeParseCibilReport(r.report_json, {
-        pan: r.pan_number,
-        score: Number(r.score || 0),
-        name: r.applicant_name,
-      }),
-    }));
-
     const lanIps = getLanAddresses();
 
     res.json({
       today: today.toString(),
-      settings,
+      settings: publicSettings(settings),
       lan_urls: lanIps.map((ip) => ({
         ip,
         dev_web_url: `http://${ip}:5180`,
@@ -558,6 +386,20 @@ app.get('/api/bootstrap', async (req, res) => {
         total_receivable: round2(totalPrincipalOutstanding + totalUnpaidInterest),
         total_interest_earned: totalInterestEarned,
         monthly_expected_interest_run_rate: monthlyExpectedRunRate,
+        // Loan-based counts (not affected by dismissing / snoozing reminders).
+        overdue_loans_count: activeLoans.filter((l) => l.health_status === 'OVERDUE').length,
+        due_today_loans_count: activeLoans.filter((l) => l.health_status === 'DUE_TODAY').length,
+        // Money actually received (REPAYMENT entries only; waivers are not collections).
+        total_collected: round2(
+          liveTransactions(txRes.rows).filter((t) => t.tx_type === 'REPAYMENT').reduce((s, t) => s + Number(t.total_amount), 0)
+        ),
+        total_principal_repaid: round2(
+          liveTransactions(txRes.rows).filter((t) => t.tx_type === 'REPAYMENT').reduce((s, t) => s + Number(t.principal_component), 0)
+        ),
+        total_waived: round2(
+          liveTransactions(txRes.rows).filter((t) => t.tx_type === 'WAIVER').reduce((s, t) => s + Number(t.total_amount), 0)
+        ),
+        // Reminder-based counts (used by the Reminders tab filters).
         overdue_count: activeReminders.filter((r) => r.category === 'OVERDUE').length,
         due_today_count: activeReminders.filter((r) => r.category === 'DUE_TODAY').length,
         upcoming_count: activeReminders.filter((r) => r.category === 'UPCOMING').length,
@@ -573,7 +415,6 @@ app.get('/api/bootstrap', async (req, res) => {
         balance_principal_after: round2(Number(t.balance_principal_after)),
       })),
       reminders: activeReminders,
-      recent_cibil_checks: recentCibilChecks,
       mortgaged_properties: Array.from(propCollateralMap.values()),
     });
   } catch (err) {
@@ -645,19 +486,11 @@ app.get('/api/clients/:id/ledger', async (req, res) => {
     const ledger = buildLedgerForLoans(computedLoans, txRes.rows, today);
     const rawClient = clientRes.rows[0] as ClientDbRow;
     const resolvedPan = normalizePan(rawClient.pan_number || extractPanFromText(rawClient.id_proof_ref));
-    const score = Number(rawClient.cibil_score || 0);
 
     res.json({
       client: {
-        ...rawClient,
+        ...publicClient(rawClient as unknown as Record<string, unknown>),
         pan_number: resolvedPan,
-        cibil_score: score,
-        cibil_band: rawClient.cibil_band || getCibilBand(score),
-        cibil_report: safeParseCibilReport(rawClient.cibil_report_json, {
-          pan: resolvedPan,
-          score,
-          name: rawClient.full_name,
-        }),
       },
       loans: computedLoans,
       ledger,
@@ -670,66 +503,58 @@ app.get('/api/clients/:id/ledger', async (req, res) => {
 
 app.post('/api/clients', async (req, res) => {
   try {
-    const {
-      full_name,
-      phone,
-      email = '',
-      address = '',
-      pan_number = '',
-      id_proof_ref = '',
-      notes = '',
-    } = req.body;
-    if (!full_name?.trim() || !phone?.trim()) {
+    const full_name = text(req.body?.full_name, 200);
+    const phone = text(req.body?.phone, 50);
+    const email = text(req.body?.email, 200);
+    const address = text(req.body?.address, 1000);
+    const pan_number = text(req.body?.pan_number, 20);
+    const id_proof_ref = text(req.body?.id_proof_ref, 200);
+    const notes = text(req.body?.notes);
+    if (!full_name || !phone) {
       res.status(400).json({ error: 'Client full name and phone number are required.' });
       return;
     }
 
     const candidatePan = normalizePan(pan_number) || extractPanFromText(id_proof_ref);
-    if (pan_number && String(pan_number).trim() && !validatePan(pan_number).valid) {
+    if (pan_number && !validatePan(pan_number).valid) {
       res.status(400).json({ error: validatePan(pan_number).error });
       return;
     }
 
-    const db = await getDb();
-    const code = await generateNextCode('CLT-', 'clients', 'code', 3, 1);
-    const result = await db.query(
-      `INSERT INTO clients (code, full_name, phone, email, address, pan_number, id_proof_ref, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-      [
-        code,
-        full_name.trim(),
-        phone.trim(),
-        email.trim(),
-        address.trim(),
-        candidatePan,
-        id_proof_ref.trim() || (candidatePan ? `PAN: ${candidatePan}` : ''),
-        notes.trim(),
-      ]
-    );
-    res.status(201).json(result.rows[0]);
+    const created = await writeTransaction(async (tx) => {
+      const code = await generateNextCode(tx, 'CLT-', 'clients', 'code', 3, 1);
+      const result = await tx.query(
+        `INSERT INTO clients (code, full_name, phone, email, address, pan_number, id_proof_ref, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+        [code, full_name, phone, email, address, candidatePan, id_proof_ref || (candidatePan ? `PAN: ${candidatePan}` : ''), notes]
+      );
+      return result.rows[0] as Record<string, unknown>;
+    });
+    res.status(201).json(publicClient(created));
   } catch (err) {
-    console.error('Create client error:', err);
-    res.status(500).json({ error: 'Failed to create client' });
+    sendError(res, err, 'Create client error', 'Failed to create client');
   }
 });
 
 app.put('/api/clients/:id', async (req, res) => {
   try {
-    const clientId = Number(req.params.id);
-    const {
-      full_name,
-      phone,
-      email = '',
-      address = '',
-      pan_number = '',
-      id_proof_ref = '',
-      notes = '',
-    } = req.body;
-    if (!full_name?.trim() || !phone?.trim()) {
+    const clientId = positiveId(req.params.id);
+    const full_name = text(req.body?.full_name, 200);
+    const phone = text(req.body?.phone, 50);
+    const email = text(req.body?.email, 200);
+    const address = text(req.body?.address, 1000);
+    const pan_number = text(req.body?.pan_number, 20);
+    const id_proof_ref = text(req.body?.id_proof_ref, 200);
+    const notes = text(req.body?.notes);
+    if (!clientId) {
+      res.status(404).json({ error: 'Client not found' });
+      return;
+    }
+    if (!full_name || !phone) {
       res.status(400).json({ error: 'Client full name and phone number are required.' });
       return;
     }
-    if (pan_number && String(pan_number).trim() && !validatePan(pan_number).valid) {
+    if (pan_number && !validatePan(pan_number).valid) {
       res.status(400).json({ error: validatePan(pan_number).error });
       return;
     }
@@ -743,7 +568,6 @@ app.put('/api/clients/:id', async (req, res) => {
     const prev = existingRes.rows[0];
     const resolvedPan =
       normalizePan(pan_number) || extractPanFromText(id_proof_ref) || normalizePan(prev.pan_number);
-    const panChanged = resolvedPan !== normalizePan(prev.pan_number);
 
     const result = await db.query(
       `UPDATE clients
@@ -753,495 +577,708 @@ app.put('/api/clients/:id', async (req, res) => {
            address = $4,
            pan_number = $5,
            id_proof_ref = $6,
-           notes = $7,
-           cibil_score = CASE WHEN $8 THEN 0 ELSE cibil_score END,
-           cibil_band = CASE WHEN $8 THEN '' ELSE cibil_band END,
-           cibil_report_json = CASE WHEN $8 THEN '' ELSE cibil_report_json END,
-           cibil_checked_at = CASE WHEN $8 THEN '' ELSE cibil_checked_at END
-       WHERE id = $9 RETURNING *`,
-      [
-        full_name.trim(),
-        phone.trim(),
-        email.trim(),
-        address.trim(),
-        resolvedPan,
-        id_proof_ref.trim(),
-        notes.trim(),
-        panChanged,
-        clientId,
-      ]
+           notes = $7
+       WHERE id = $8 RETURNING *`,
+      [full_name, phone, email, address, resolvedPan, id_proof_ref, notes, clientId]
     );
-    res.json(result.rows[0]);
+    res.json(publicClient(result.rows[0] as Record<string, unknown>));
   } catch (err) {
-    console.error('Update client error:', err);
-    res.status(500).json({ error: 'Failed to update client' });
-  }
-});
-
-// ==================== CIBIL BUREAU CHECK API (BY PAN) ====================
-app.post('/api/cibil/check', async (req, res) => {
-  try {
-    const {
-      pan_number,
-      client_id,
-      applicant_name = '',
-      phone = '',
-      manual_override_score,
-    } = req.body;
-
-    const panValidation = validatePan(pan_number);
-    if (!panValidation.valid) {
-      res.status(400).json({ error: panValidation.error || 'Valid 10-character PAN is required.' });
-      return;
-    }
-
-    const db = await getDb();
-    const settings = await loadSettingsMap();
-
-    let resolvedClientId: number | null = client_id ? Number(client_id) : null;
-    let resolvedName = String(applicant_name || '').trim();
-    let resolvedPhone = String(phone || '').trim();
-
-    if (resolvedClientId) {
-      const cRes = await db.query<ClientDbRow>(`SELECT * FROM clients WHERE id = $1`, [resolvedClientId]);
-      if (cRes.rows.length > 0) {
-        resolvedName = resolvedName || cRes.rows[0].full_name;
-        resolvedPhone = resolvedPhone || cRes.rows[0].phone;
-      } else {
-        resolvedClientId = null;
-      }
-    } else {
-      const matchRes = await db.query<ClientDbRow>(
-        `SELECT * FROM clients WHERE UPPER(TRIM(pan_number)) = $1 LIMIT 1`,
-        [panValidation.normalized]
-      );
-      if (matchRes.rows.length > 0) {
-        resolvedClientId = matchRes.rows[0].id;
-        resolvedName = resolvedName || matchRes.rows[0].full_name;
-        resolvedPhone = resolvedPhone || matchRes.rows[0].phone;
-      }
-    }
-
-    const parsedOverride =
-      manual_override_score !== undefined && manual_override_score !== '' && manual_override_score !== null
-        ? Number(manual_override_score)
-        : undefined;
-
-    const report = await checkCibilByPan({
-      pan: panValidation.normalized,
-      applicantName: resolvedName,
-      phone: resolvedPhone,
-      manualOverrideScore: parsedOverride,
-      settings,
-    });
-
-    await db.query(
-      `INSERT INTO cibil_checks (pan_number, applicant_name, client_id, score, score_band, source, report_json)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [
-        report.pan_number,
-        report.applicant_name,
-        resolvedClientId,
-        report.score,
-        report.score_band,
-        report.source,
-        JSON.stringify(report),
-      ]
-    );
-
-    if (resolvedClientId) {
-      await db.query(
-        `UPDATE clients
-         SET pan_number = $1,
-             cibil_score = $2,
-             cibil_band = $3,
-             cibil_report_json = $4,
-             cibil_checked_at = $5,
-             id_proof_ref = CASE
-               WHEN id_proof_ref = '' THEN $6
-               ELSE id_proof_ref
-             END
-         WHERE id = $7`,
-        [
-          report.pan_number,
-          report.score,
-          report.score_band,
-          JSON.stringify(report),
-          report.checked_at,
-          `PAN: ${report.pan_number}`,
-          resolvedClientId,
-        ]
-      );
-    }
-
-    res.json({
-      report,
-      updated_client_id: resolvedClientId,
-    });
-  } catch (err: any) {
-    console.error('CIBIL check error:', err);
-    res.status(400).json({ error: err?.message || 'Failed to check CIBIL score' });
-  }
-});
-
-// ==================== PRE-DISBURSEMENT ELIGIBILITY CHECKER API ====================
-app.post('/api/loans/check-eligibility', async (req, res) => {
-  try {
-    const {
-      client_id,
-      pan_number = '',
-      cibil_score = 0,
-      loan_category = 'UNSECURED',
-      asset_type = 'NONE',
-      collateral_value = 0,
-      property_identifier = '',
-      requested_amount = 0,
-    } = req.body;
-
-    const evaluation = await runServerEligibilityCheck({
-      client_id: client_id ? Number(client_id) : undefined,
-      pan_number: String(pan_number || ''),
-      cibil_score: Number(cibil_score || 0),
-      loan_category: loan_category === 'SECURED' ? 'SECURED' : 'UNSECURED',
-      asset_type: (asset_type || 'NONE') as SecurityAssetType,
-      collateral_value: Number(collateral_value || 0),
-      property_identifier: String(property_identifier || ''),
-      requested_amount: Number(requested_amount || 0),
-    });
-
-    res.json(evaluation);
-  } catch (err: any) {
-    console.error('Check eligibility error:', err);
-    res.status(500).json({ error: err?.message || 'Failed to evaluate loan eligibility' });
+    sendError(res, err, 'Update client error', 'Failed to update client');
   }
 });
 
 app.delete('/api/clients/:id', async (req, res) => {
   try {
-    const clientId = Number(req.params.id);
-    const db = await getDb();
-    const docsRes = await db.query<LoanDocumentRow>(
-      `SELECT storage_rel_path FROM loan_documents WHERE client_id = $1`,
-      [clientId]
-    );
-    for (const d of docsRes.rows) {
-      if (d.storage_rel_path) {
-        const abs = path.resolve(uploadsDir, d.storage_rel_path);
-        if (abs.startsWith(uploadsDir) && fs.existsSync(abs)) {
-          fs.unlinkSync(abs);
-        }
-      }
+    const clientId = positiveId(req.params.id);
+    if (!clientId) {
+      res.status(404).json({ error: 'Client not found' });
+      return;
     }
-    await db.query(`DELETE FROM clients WHERE id = $1`, [clientId]);
+    // Delete the records first (documents cascade), then remove only files nobody else references.
+    const paths = await writeTransaction(async (tx) => {
+      const exists = await tx.query(`SELECT 1 FROM clients WHERE id = $1`, [clientId]);
+      if (exists.rows.length === 0) throw new HttpError(404, 'Client not found');
+      const docs = await tx.query<LoanDocumentRow>(
+        `SELECT storage_rel_path FROM loan_documents WHERE client_id = $1`,
+        [clientId]
+      );
+      const photo = await tx.query<{ photo_rel_path: string }>(`SELECT photo_rel_path FROM clients WHERE id = $1`, [clientId]);
+      await tx.query(`DELETE FROM clients WHERE id = $1`, [clientId]);
+      return { docs: docs.rows.map((d) => d.storage_rel_path), photo: photo.rows[0]?.photo_rel_path };
+    });
+    await removeUnreferencedFiles(paths.docs);
+    await removeUnreferencedPhotos([paths.photo]);
     res.json({ ok: true });
   } catch (err) {
-    console.error('Delete client error:', err);
-    res.status(500).json({ error: 'Failed to delete client' });
+    sendError(res, err, 'Delete client error', 'Failed to delete client');
+  }
+});
+
+// ==================== CLIENT PROFILE PHOTO ====================
+
+/** Saves or replaces the client's profile photo (JPEG / PNG / WebP, up to 5 MB). */
+app.put('/api/clients/:id/photo', async (req, res) => {
+  let writtenAbs: string | null = null;
+  try {
+    const clientId = positiveId(req.params.id);
+    if (!clientId) throw new HttpError(404, 'Client not found');
+    const raw = req.body?.data_base64;
+    if (typeof raw !== 'string' || raw.length === 0) throw new HttpError(400, 'Photo data is missing.');
+    const buf = Buffer.from(raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw, 'base64');
+    if (buf.byteLength === 0) throw new HttpError(400, 'The photo is empty.');
+    if (buf.byteLength > PHOTO_MAX_BYTES) throw new HttpError(400, 'The photo must be 5 MB or smaller.');
+    const kind = photoKind(buf);
+    if (!kind) throw new HttpError(400, 'Please use a JPG, PNG or WebP photo.');
+
+    const result = await writeTransaction(async (tx) => {
+      const c = await tx.query<{ code: string; photo_rel_path: string }>(`SELECT code, photo_rel_path FROM clients WHERE id = $1`, [clientId]);
+      if (c.rows.length === 0) throw new HttpError(404, 'Client not found');
+      const folder = `client-photos/${c.rows[0].code.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      fs.mkdirSync(path.join(uploadsDir, folder), { recursive: true });
+      const rel = `${folder}/${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${kind.ext}`;
+      writtenAbs = path.join(uploadsDir, rel);
+      fs.writeFileSync(writtenAbs, buf, { flag: 'wx' });
+      await tx.query(`UPDATE clients SET photo_rel_path = $1 WHERE id = $2`, [rel, clientId]);
+      return { rel, old: c.rows[0].photo_rel_path };
+    });
+    writtenAbs = null; // committed: keep the new file
+    await removeUnreferencedPhotos([result.old]);
+    res.json({ ok: true, photo_version: path.basename(result.rel).replace(/\.[^.]+$/, '') });
+  } catch (err) {
+    if (writtenAbs) {
+      try { fs.unlinkSync(writtenAbs); } catch { /* ignore */ }
+    }
+    sendError(res, err, 'Client photo upload error', 'Failed to save the photo');
+  }
+});
+
+app.get('/api/clients/:id/photo', async (req, res) => {
+  try {
+    const clientId = positiveId(req.params.id);
+    const db = await getDb();
+    const r = clientId ? await db.query<{ photo_rel_path: string }>(`SELECT photo_rel_path FROM clients WHERE id = $1`, [clientId]) : { rows: [] };
+    const rel = r.rows[0]?.photo_rel_path;
+    const abs = rel ? resolveUploadPath(rel) : null;
+    if (!abs || !fs.existsSync(abs)) throw new HttpError(404, 'No photo for this client');
+    const ext = path.extname(abs).toLowerCase();
+    res.setHeader('Content-Type', ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(fs.readFileSync(abs));
+  } catch (err) {
+    sendError(res, err, 'Client photo read error', 'Failed to load the photo');
+  }
+});
+
+app.delete('/api/clients/:id/photo', async (req, res) => {
+  try {
+    const clientId = positiveId(req.params.id);
+    if (!clientId) throw new HttpError(404, 'Client not found');
+    const old = await writeTransaction(async (tx) => {
+      const c = await tx.query<{ photo_rel_path: string }>(`SELECT photo_rel_path FROM clients WHERE id = $1`, [clientId]);
+      if (c.rows.length === 0) throw new HttpError(404, 'Client not found');
+      await tx.query(`UPDATE clients SET photo_rel_path = '' WHERE id = $1`, [clientId]);
+      return c.rows[0].photo_rel_path;
+    });
+    await removeUnreferencedPhotos([old]);
+    res.json({ ok: true });
+  } catch (err) {
+    sendError(res, err, 'Client photo delete error', 'Failed to remove the photo');
   }
 });
 
 app.post('/api/loans', async (req, res) => {
   try {
+    const body = req.body ?? {};
     const {
-      client_id,
-      principal_disbursed,
-      monthly_interest_rate,
       interest_type = 'REDUCING',
-      disbursement_date,
-      due_day,
-      maturity_date = '',
       loan_category = 'UNSECURED',
       asset_type = 'NONE',
-      property_identifier = '',
-      collateral_value = 0,
-      collateral_note = '',
-      payment_mode = 'BANK_TRANSFER',
-      reference_no = '',
-      notes = '',
-      policy_override = false,
-      override_reason = '',
-    } = req.body;
+    } = body;
+    const client_id = positiveId(body.client_id);
+    const principal = parseAmount(body.principal_disbursed, null);
+    const rate = parseRate(body.monthly_interest_rate);
+    const parsedDisb = parseIsoDate(body.disbursement_date);
+    const maturityRaw = text(body.maturity_date, 10);
+    const maturity = maturityRaw ? parseIsoDate(maturityRaw) : null;
+    const dueDayRaw = body.due_day;
+    const collateral_note = text(body.collateral_note);
+    const payment_mode = text(body.payment_mode, 40) || 'BANK_TRANSFER';
+    const reference_no = text(body.reference_no, 200);
+    const notes = text(body.notes);
 
-    const principal = round2(Number(principal_disbursed));
-    const rate = Number(monthly_interest_rate);
-    const resolvedCategory: LoanCategory = loan_category === 'SECURED' ? 'SECURED' : 'UNSECURED';
-    const resolvedAssetType: SecurityAssetType =
-      resolvedCategory === 'SECURED'
-        ? asset_type && asset_type !== 'NONE'
-          ? (asset_type as SecurityAssetType)
-          : 'PROPERTY_MORTGAGE'
-        : 'NONE';
-    const resolvedCollateralVal =
-      resolvedCategory === 'SECURED' ? round2(Math.max(0, Number(collateral_value || 0))) : 0;
-    const resolvedPropId = resolvedCategory === 'SECURED' ? String(property_identifier || '').trim() : '';
-
-    if (!client_id || !(principal > 0) || !(rate >= 0) || !disbursement_date) {
+    if (!client_id || !(principal !== null && principal > 0) || rate === null || !parsedDisb) {
       res.status(400).json({
         error: 'Valid client, principal amount, monthly interest rate, and disbursement date are required.',
       });
       return;
     }
+    if (rate > 100) {
+      res.status(400).json({ error: 'Monthly interest rate must be between 0 and 100%.' });
+      return;
+    }
+    if (Temporal.PlainDate.compare(parsedDisb, getTodayPlainDate()) > 0) {
+      res.status(400).json({ error: `Loan date cannot be in the future (today is ${getTodayPlainDate().toString()}).` });
+      return;
+    }
+    if (maturityRaw && (!maturity || Temporal.PlainDate.compare(maturity, parsedDisb) < 0)) {
+      res.status(400).json({ error: 'Maturity date must be a valid date on or after the disbursement date.' });
+      return;
+    }
+    let resolvedDueDay = parsedDisb.day;
+    if (dueDayRaw !== undefined && dueDayRaw !== null && dueDayRaw !== '' && Number(dueDayRaw) !== 0) {
+      const d = Number(dueDayRaw);
+      if (!Number.isInteger(d) || d < 1 || d > 31) {
+        res.status(400).json({ error: 'Due day must be a whole number from 1 to 31.' });
+        return;
+      }
+      resolvedDueDay = d;
+    }
 
-    // Run Pre-Disbursement Underwriting & Credit Policy Gate
-    const eligibility = await runServerEligibilityCheck({
-      client_id: Number(client_id),
-      loan_category: resolvedCategory,
-      asset_type: resolvedAssetType,
-      collateral_value: resolvedCollateralVal,
-      property_identifier: resolvedPropId,
-      requested_amount: principal,
-    });
+    const resolvedCategory: LoanCategory = loan_category === 'SECURED' ? 'SECURED' : 'UNSECURED';
+    const resolvedAssetType: SecurityAssetType =
+      resolvedCategory === 'SECURED'
+        ? SECURITY_ASSET_TYPES.includes(asset_type as SecurityAssetType)
+          ? (asset_type as SecurityAssetType)
+          : 'PROPERTY_MORTGAGE'
+        : 'NONE';
+    const collateralParsed = parseAmount(body.collateral_value, 0);
+    if (collateralParsed === null) {
+      res.status(400).json({ error: 'Collateral value must be a valid amount.' });
+      return;
+    }
+    const resolvedCollateralVal = resolvedCategory === 'SECURED' ? collateralParsed : 0;
+    const resolvedPropId = resolvedCategory === 'SECURED' ? text(body.property_identifier, 200) : '';
 
-    if (!eligibility.eligible && !policy_override) {
-      res.status(400).json({
-        error: eligibility.summary_message,
-        eligibility,
-      });
+    const db = await getDb();
+    const clientRes = await db.query(`SELECT 1 FROM clients WHERE id = $1`, [client_id]);
+    if (clientRes.rows.length === 0) {
+      res.status(400).json({ error: 'Selected client does not exist.' });
       return;
     }
 
-    const parsedDisb = Temporal.PlainDate.from(disbursement_date);
-    const resolvedDueDay = due_day ? Math.min(Math.max(Number(due_day), 1), 31) : parsedDisb.day;
+    // Loan + its DISBURSEMENT entry are written together or not at all.
+    const loan = await writeTransaction(async (tx) => {
+      const loanCode = await generateNextCode(tx, 'LN-', 'loans', 'loan_code', 4, 1001);
+      const receiptNo = await generateNextCode(tx, `RCP-${parsedDisb.year}-`, 'transactions', 'receipt_no', 4, 1);
 
-    const db = await getDb();
-    const loanCode = await generateNextCode('LN-', 'loans', 'loan_code', 4, 1001);
-    const receiptNo = await generateNextCode(`RCP-${parsedDisb.year}-`, 'transactions', 'receipt_no', 4, 1);
+      const loanInsert = await tx.query<LoanRow>(
+        `INSERT INTO loans (
+          loan_code, client_id, principal_disbursed, principal_outstanding,
+          monthly_interest_rate, interest_type, disbursement_date, due_day,
+          maturity_date, collateral_note, loan_category, asset_type,
+          property_identifier, collateral_value, ltv_limit_percent,
+          cibil_score_at_disbursement, policy_override, override_reason,
+          status, notes
+        ) VALUES (
+          $1, $2, $3, $3,
+          $4, $5, $6, $7,
+          $8, $9, $10, $11,
+          $12, $13, $14,
+          $15, $16, $17,
+          'ACTIVE', $18
+        ) RETURNING *`,
+        [
+          loanCode,
+          client_id,
+          principal,
+          rate,
+          interest_type === 'FIXED' ? 'FIXED' : 'REDUCING',
+          parsedDisb.toString(),
+          resolvedDueDay,
+          maturity ? maturity.toString() : '',
+          collateral_note,
+          resolvedCategory,
+          resolvedAssetType,
+          resolvedPropId,
+          resolvedCollateralVal,
+          0, // ltv_limit_percent: retired (CIBIL / eligibility removed)
+          0, // cibil_score_at_disbursement: retired
+          false, // policy_override: retired
+          '', // override_reason: retired
+          notes,
+        ]
+      );
+      const created = loanInsert.rows[0];
 
-    const loanInsert = await db.query<LoanRow>(
-      `INSERT INTO loans (
-        loan_code, client_id, principal_disbursed, principal_outstanding,
-        monthly_interest_rate, interest_type, disbursement_date, due_day,
-        maturity_date, collateral_note, loan_category, asset_type,
-        property_identifier, collateral_value, ltv_limit_percent,
-        cibil_score_at_disbursement, policy_override, override_reason,
-        status, notes
-      ) VALUES (
-        $1, $2, $3, $3,
-        $4, $5, $6, $7,
-        $8, $9, $10, $11,
-        $12, $13, $14,
-        $15, $16, $17,
-        'ACTIVE', $18
-      ) RETURNING *`,
-      [
-        loanCode,
-        Number(client_id),
-        principal,
-        rate,
-        interest_type === 'FIXED' ? 'FIXED' : 'REDUCING',
-        parsedDisb.toString(),
-        resolvedDueDay,
-        maturity_date || '',
-        collateral_note.trim(),
-        resolvedCategory,
-        resolvedAssetType,
-        resolvedPropId,
-        resolvedCollateralVal,
-        eligibility.max_allowed_ltv_pct || 0,
-        eligibility.cibil_score || 0,
-        Boolean(!eligibility.eligible && policy_override),
-        !eligibility.eligible && policy_override
-          ? String(override_reason || 'Approved by lender policy exception').trim()
-          : '',
-        notes.trim(),
-      ]
-    );
+      await tx.query(
+        `INSERT INTO transactions (
+          receipt_no, loan_id, client_id, tx_type, tx_date,
+          total_amount, interest_component, principal_component,
+          payment_mode, reference_no, balance_principal_after, notes
+        ) VALUES ($1, $2, $3, 'DISBURSEMENT', $4, $5, 0, $5, $6, $7, $5, $8)`,
+        [receiptNo, created.id, client_id, parsedDisb.toString(), principal, payment_mode, reference_no, notes || 'Initial loan disbursement']
+      );
+      return created;
+    });
 
-    const loan = loanInsert.rows[0];
-
-    await db.query(
-      `INSERT INTO transactions (
-        receipt_no, loan_id, client_id, tx_type, tx_date,
-        total_amount, interest_component, principal_component,
-        payment_mode, reference_no, balance_principal_after, notes
-      ) VALUES ($1, $2, $3, 'DISBURSEMENT', $4, $5, 0, $5, $6, $7, $5, $8)`,
-      [
-        receiptNo,
-        loan.id,
-        Number(client_id),
-        parsedDisb.toString(),
-        principal,
-        payment_mode,
-        reference_no.trim(),
-        notes.trim() || 'Initial loan disbursement',
-      ]
-    );
-
-    res.status(201).json(loan);
+    res.status(201).json(withoutRetiredLoanFields(loan as unknown as Record<string, unknown>));
   } catch (err) {
-    console.error('Create loan error:', err);
-    res.status(500).json({ error: 'Failed to create loan' });
+    sendError(res, err, 'Create loan error', 'Failed to create loan');
+  }
+});
+
+// ==================== LOAN EDIT (corrections, with preview + audit history) ====================
+
+async function editContext(asOf: unknown) {
+  const db = await getDb();
+  const sRes = await db.query<{ key: string; value: string }>(
+    `SELECT key, value FROM settings WHERE key IN ('upcoming_reminder_days', 'currency_symbol')`
+  );
+  const s = Object.fromEntries(sRes.rows.map((r) => [r.key, r.value]));
+  return {
+    today: getTodayPlainDate(typeof asOf === 'string' ? asOf : undefined),
+    upcomingDays: Number(s.upcoming_reminder_days || 7),
+    currency: s.currency_symbol || '₹',
+  };
+}
+
+function editInput(body: unknown): Record<string, unknown> {
+  const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  const changes = b.changes;
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
+    throw new HttpError(400, 'Nothing to change.');
+  }
+  return changes as Record<string, unknown>;
+}
+
+function publicPreview(p: Awaited<ReturnType<typeof previewLoanEdit>>) {
+  const { next: _next, ...rest } = p;
+  return rest;
+}
+
+/** Shows what an edit would change (fields, balances, warnings) without saving anything. */
+app.post('/api/loans/:id/edit-preview', async (req, res) => {
+  try {
+    const loanId = positiveId(req.params.id);
+    if (!loanId) throw new HttpError(404, 'Loan not found');
+    const input = editInput(req.body);
+    const ctx = await editContext(req.query.asOf);
+    const db = await getDb();
+    const preview = await previewLoanEdit(db, loanId, input, ctx.today, ctx.upcomingDays, ctx.currency);
+    res.json(publicPreview(preview));
+  } catch (err) {
+    sendError(res, err, 'Loan edit preview error', 'Failed to preview the loan change');
+  }
+});
+
+/**
+ * Saves a loan correction. Financial changes (principal, loan date, rate, interest type, due day)
+ * need confirm: true and a reason; otherwise 409 CONFIRM_REQUIRED with the preview.
+ * Payments and top-ups are never changed; each changed field is written to loan_change_log.
+ */
+app.put('/api/loans/:id', async (req, res) => {
+  try {
+    const loanId = positiveId(req.params.id);
+    if (!loanId) throw new HttpError(404, 'Loan not found');
+    const input = editInput(req.body);
+    const reason = text(req.body?.reason, 500);
+    const confirmed = req.body?.confirm === true;
+    const ctx = await editContext(req.query.asOf);
+    const changedBy = String((res.locals.user as { username?: string } | undefined)?.username || '');
+
+    const result = await writeTransaction(async (tx) => {
+      const preview = await previewLoanEdit(tx, loanId, input, ctx.today, ctx.upcomingDays, ctx.currency);
+      if (preview.changes.length === 0) throw new HttpError(400, 'Nothing changed.');
+      if (preview.financial && (!confirmed || !reason)) {
+        throw new HttpError(
+          409,
+          'This change affects balances or interest. Review the impact, give a reason and confirm to save.',
+          { code: 'CONFIRM_REQUIRED', preview: publicPreview(preview) }
+        );
+      }
+      await applyLoanEdit(tx, preview, changedBy, reason);
+      const loan = (await tx.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId])).rows[0];
+      return { loan: withoutRetiredLoanFields(loan as unknown as Record<string, unknown>), preview: publicPreview(preview) };
+    });
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 'Loan edit error', 'Failed to save the loan change');
+  }
+});
+
+/** Edit history of one loan, newest first. */
+app.get('/api/loans/:id/history', async (req, res) => {
+  try {
+    const loanId = positiveId(req.params.id);
+    if (!loanId) throw new HttpError(404, 'Loan not found');
+    const db = await getDb();
+    const exists = await db.query(`SELECT 1 FROM loans WHERE id = $1`, [loanId]);
+    if (exists.rows.length === 0) throw new HttpError(404, 'Loan not found');
+    const rows = await db.query<{
+      id: number; changed_at: string; changed_by: string; field: string; old_value: string; new_value: string; reason: string;
+    }>(
+      `SELECT id, changed_at::text AS changed_at, changed_by, field, old_value, new_value, reason
+       FROM loan_change_log WHERE loan_id = $1 ORDER BY id DESC`,
+      [loanId]
+    );
+    res.json(rows.rows.map((r) => ({ ...r, label: fieldLabel(r.field) })));
+  } catch (err) {
+    sendError(res, err, 'Loan history error', 'Failed to load the loan history');
   }
 });
 
 app.post('/api/loans/:id/payment', async (req, res) => {
   try {
-    const loanId = Number(req.params.id);
-    const {
-      tx_date,
-      interest_component = 0,
-      principal_component = 0,
-      tx_type = 'REPAYMENT',
-      payment_mode = 'UPI',
-      reference_no = '',
-      notes = '',
-      close_loan = false,
-    } = req.body;
+    const loanId = positiveId(req.params.id);
+    const body = req.body ?? {};
+    const intAmt = parseAmount(body.interest_component);
+    const prinAmt = parseAmount(body.principal_component);
+    const parsedDate = parseIsoDate(body.tx_date);
+    const txType = body.tx_type === 'WAIVER' ? 'WAIVER' : 'REPAYMENT';
+    const payment_mode = text(body.payment_mode, 40) || 'UPI';
+    const reference_no = text(body.reference_no, 200);
+    const notes = text(body.notes);
+    const allowDuplicate = body.allow_duplicate === true;
 
-    const intAmt = round2(Math.max(0, Number(interest_component)));
-    const prinAmt = round2(Math.max(0, Number(principal_component)));
-    const totalAmt = round2(intAmt + prinAmt);
-
-    if (totalAmt <= 0 || !tx_date) {
-      res.status(400).json({ error: 'Payment date and a positive interest or principal amount are required.' });
-      return;
-    }
-
-    const db = await getDb();
-    const loanRes = await db.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId]);
-    if (loanRes.rows.length === 0) {
+    if (!loanId) {
       res.status(404).json({ error: 'Loan not found' });
       return;
     }
-    const loan = loanRes.rows[0];
-
-    const currentPrincipal = round2(Number(loan.principal_outstanding));
-    if (prinAmt > currentPrincipal + 0.01) {
-      res.status(400).json({
-        error: `Principal repayment (${prinAmt}) cannot exceed current outstanding principal (${currentPrincipal}).`,
-      });
+    if (intAmt === null || prinAmt === null) {
+      res.status(400).json({ error: 'Interest and principal amounts must be valid non-negative numbers.' });
+      return;
+    }
+    const totalAmt = round2(intAmt + prinAmt);
+    if (totalAmt <= 0 || !parsedDate) {
+      res.status(400).json({ error: 'Payment date and a positive interest or principal amount are required.' });
+      return;
+    }
+    const today = getTodayPlainDate();
+    if (Temporal.PlainDate.compare(parsedDate, today) > 0) {
+      res.status(400).json({ error: `Payment date cannot be in the future (today is ${today.toString()}).` });
+      return;
+    }
+    if (body.close_loan === true) {
+      // Loans close by themselves once principal and interest are settled (or interest is waived).
+      res.status(400).json({ error: 'A loan cannot be closed by hand. Use Settle loan, which records the final payment and any waiver.' });
+      return;
+    }
+    if (txType === 'WAIVER' && (prinAmt > 0 || !notes)) {
+      res.status(400).json({ error: 'A waiver is for interest only and needs a reason in the notes.' });
       return;
     }
 
-    const parsedDate = Temporal.PlainDate.from(tx_date);
-    const receiptNo = await generateNextCode(`RCP-${parsedDate.year}-`, 'transactions', 'receipt_no', 4, 1);
-    const newPrincipal = round2(Math.max(0, currentPrincipal - prinAmt));
+    const created = await writeTransaction(async (tx) => {
+      const loanRes = await tx.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId]);
+      if (loanRes.rows.length === 0) throw new HttpError(404, 'Loan not found');
+      const loan = loanRes.rows[0];
+      if (loan.status === 'CLOSED') {
+        throw new HttpError(409, `${loan.loan_code} is closed. To correct it, reverse its closing receipt first.`);
+      }
+      if (parsedDate.toString() < loan.disbursement_date) {
+        throw new HttpError(400, `Payment date cannot be before the loan's disbursement date (${loan.disbursement_date}).`);
+      }
 
-    const txInsert = await db.query(
-      `INSERT INTO transactions (
-        receipt_no, loan_id, client_id, tx_type, tx_date,
-        total_amount, interest_component, principal_component,
-        payment_mode, reference_no, balance_principal_after, notes
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
-      [
-        receiptNo,
-        loanId,
-        loan.client_id,
-        tx_type === 'WAIVER' ? 'WAIVER' : 'REPAYMENT',
-        parsedDate.toString(),
-        totalAmt,
-        intAmt,
-        prinAmt,
-        payment_mode,
-        reference_no.trim(),
-        newPrincipal,
-        notes.trim(),
-      ]
-    );
+      if (!allowDuplicate) {
+        const dup = await findRecentDuplicate(tx, {
+          loanId, txType, date: parsedDate.toString(), interest: intAmt, principal: prinAmt, mode: payment_mode, reference: reference_no,
+        });
+        if (dup) {
+          throw new HttpError(409, `An identical payment was just recorded (${dup}). Record it again only if this is a second payment.`, {
+            code: 'DUPLICATE_PAYMENT',
+            duplicate_of: dup,
+          });
+        }
+      }
+      // Principal can never go below zero at any point in time (handles back-dated payments).
+      if (prinAmt > 0) await assertPrincipalTimeline(tx, loanId, parsedDate.toString(), -prinAmt);
 
-    const shouldClose = close_loan || newPrincipal <= 0.009;
-    await db.query(
-      `UPDATE loans
-       SET principal_outstanding = $1,
-           status = $2,
-           closed_date = $3
-       WHERE id = $4`,
-      [
-        newPrincipal,
-        shouldClose ? 'CLOSED' : 'ACTIVE',
-        shouldClose ? parsedDate.toString() : '',
-        loanId,
-      ]
-    );
+      // Interest may not exceed what is payable up to this date (no silent advance credit).
+      if (intAmt > 0) {
+        const loanTxs = (await tx.query<TransactionRow>(`SELECT * FROM transactions WHERE loan_id = $1 AND reversed_at = ''`, [loanId])).rows;
+        const payable = interestPayableOn(loan, loanTxs, parsedDate.toString(), prinAmt, today);
+        if (intAmt > payable + 0.009) {
+          throw new HttpError(
+            400,
+            `Interest of ${intAmt.toLocaleString('en-IN')} is more than the interest payable up to ${parsedDate.toString()} (${payable.toLocaleString('en-IN')}).`,
+            { code: 'INTEREST_TOO_HIGH', interest_payable: payable }
+          );
+        }
+      }
 
-    res.status(201).json(txInsert.rows[0]);
+      const receiptNo = await generateNextCode(tx, `RCP-${parsedDate.year}-`, 'transactions', 'receipt_no', 4, 1);
+      const txInsert = await tx.query<{ id: number }>(
+        `INSERT INTO transactions (
+          receipt_no, loan_id, client_id, tx_type, tx_date,
+          total_amount, interest_component, principal_component,
+          payment_mode, reference_no, balance_principal_after, notes
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11) RETURNING id`,
+        [receiptNo, loanId, loan.client_id, txType, parsedDate.toString(), totalAmt, intAmt, prinAmt, payment_mode, reference_no, notes]
+      );
+
+      // Balances in date order; closes the loan only when principal AND interest are settled.
+      await recalculateLoanPrincipalState(tx, loanId);
+      return (await tx.query(`SELECT * FROM transactions WHERE id = $1`, [txInsert.rows[0].id])).rows[0];
+    });
+
+    res.status(201).json(created);
   } catch (err) {
-    console.error('Record payment error:', err);
-    res.status(500).json({ error: 'Failed to record payment' });
+    sendError(res, err, 'Record payment error', 'Failed to record payment');
   }
 });
 
 app.post('/api/loans/:id/topup', async (req, res) => {
   try {
-    const loanId = Number(req.params.id);
-    const { tx_date, amount, payment_mode = 'BANK_TRANSFER', reference_no = '', notes = '' } = req.body;
-    const topupAmt = round2(Number(amount));
+    const loanId = positiveId(req.params.id);
+    const body = req.body ?? {};
+    const topupAmt = parseAmount(body.amount, null);
+    const parsedDate = parseIsoDate(body.tx_date);
+    const payment_mode = text(body.payment_mode, 40) || 'BANK_TRANSFER';
+    const reference_no = text(body.reference_no, 200);
+    const notes = text(body.notes);
+    const allowDuplicate = body.allow_duplicate === true;
 
-    if (!(topupAmt > 0) || !tx_date) {
-      res.status(400).json({ error: 'Valid top-up amount and date are required.' });
-      return;
-    }
-
-    const db = await getDb();
-    const loanRes = await db.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId]);
-    if (loanRes.rows.length === 0) {
+    if (!loanId) {
       res.status(404).json({ error: 'Loan not found' });
       return;
     }
-    const loan = loanRes.rows[0];
-    const parsedDate = Temporal.PlainDate.from(tx_date);
-    const receiptNo = await generateNextCode(`RCP-${parsedDate.year}-`, 'transactions', 'receipt_no', 4, 1);
+    if (!(topupAmt !== null && topupAmt > 0) || !parsedDate) {
+      res.status(400).json({ error: 'Valid top-up amount and date are required.' });
+      return;
+    }
+    if (Temporal.PlainDate.compare(parsedDate, getTodayPlainDate()) > 0) {
+      res.status(400).json({ error: `Top-up date cannot be in the future (today is ${getTodayPlainDate().toString()}).` });
+      return;
+    }
 
-    const newDisbursed = round2(Number(loan.principal_disbursed) + topupAmt);
-    const newOutstanding = round2(Number(loan.principal_outstanding) + topupAmt);
+    const created = await writeTransaction(async (tx) => {
+      const loanRes = await tx.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId]);
+      if (loanRes.rows.length === 0) throw new HttpError(404, 'Loan not found');
+      const loan = loanRes.rows[0];
+      if (parsedDate.toString() < loan.disbursement_date) {
+        throw new HttpError(400, `Top-up date cannot be before the loan's disbursement date (${loan.disbursement_date}).`);
+      }
+      if (!allowDuplicate) {
+        const dup = await findRecentDuplicate(tx, {
+          loanId, txType: 'TOP_UP', date: parsedDate.toString(), interest: 0, principal: topupAmt, mode: payment_mode, reference: reference_no,
+        });
+        if (dup) {
+          throw new HttpError(409, `An identical top-up was just recorded (${dup}). Record it again only if this is a second top-up.`, {
+            code: 'DUPLICATE_PAYMENT',
+            duplicate_of: dup,
+          });
+        }
+      }
 
-    const txInsert = await db.query(
-      `INSERT INTO transactions (
-        receipt_no, loan_id, client_id, tx_type, tx_date,
-        total_amount, interest_component, principal_component,
-        payment_mode, reference_no, balance_principal_after, notes
-      ) VALUES ($1, $2, $3, 'TOP_UP', $4, $5, 0, $5, $6, $7, $8, $9) RETURNING *`,
-      [
-        receiptNo,
-        loanId,
-        loan.client_id,
-        parsedDate.toString(),
-        topupAmt,
-        payment_mode,
-        reference_no.trim(),
-        newOutstanding,
-        notes.trim() || 'Additional principal top-up',
-      ]
-    );
+      const receiptNo = await generateNextCode(tx, `RCP-${parsedDate.year}-`, 'transactions', 'receipt_no', 4, 1);
+      const txInsert = await tx.query<{ id: number }>(
+        `INSERT INTO transactions (
+          receipt_no, loan_id, client_id, tx_type, tx_date,
+          total_amount, interest_component, principal_component,
+          payment_mode, reference_no, balance_principal_after, notes
+        ) VALUES ($1, $2, $3, 'TOP_UP', $4, $5, 0, $5, $6, $7, 0, $8) RETURNING id`,
+        [receiptNo, loanId, loan.client_id, parsedDate.toString(), topupAmt, payment_mode, reference_no, notes || 'Additional principal top-up']
+      );
+      // Re-opens a closed loan, as before (principal > 0 after the top-up).
+      await recalculateLoanPrincipalState(tx, loanId);
+      return (await tx.query(`SELECT * FROM transactions WHERE id = $1`, [txInsert.rows[0].id])).rows[0];
+    });
 
-    await db.query(
-      `UPDATE loans
-       SET principal_disbursed = $1,
-           principal_outstanding = $2,
-           status = 'ACTIVE',
-           closed_date = ''
-       WHERE id = $3`,
-      [newDisbursed, newOutstanding, loanId]
-    );
-
-    res.status(201).json(txInsert.rows[0]);
+    res.status(201).json(created);
   } catch (err) {
-    console.error('Top-up error:', err);
-    res.status(500).json({ error: 'Failed to record top-up' });
+    sendError(res, err, 'Top-up error', 'Failed to record top-up');
   }
 });
 
-app.delete('/api/transactions/:id', async (req, res) => {
-  try {
-    const txId = Number(req.params.id);
-    const db = await getDb();
-    const txRes = await db.query<TransactionRow>(`SELECT * FROM transactions WHERE id = $1`, [txId]);
-    if (txRes.rows.length === 0) {
-      res.status(404).json({ error: 'Transaction not found' });
-      return;
-    }
-    const tx = txRes.rows[0];
-    if (tx.tx_type === 'DISBURSEMENT') {
-      res.status(400).json({ error: 'Initial loan disbursement cannot be deleted individually; delete the loan instead.' });
-      return;
-    }
+// ---------------------------------------------------------------------------
+// Receipt reversal: a receipt is never deleted. It stays on record (number, date, amounts) and is
+// marked reversed with when, by whom and why; every calculation then ignores it.
+// ---------------------------------------------------------------------------
 
-    await db.query(`DELETE FROM transactions WHERE id = $1`, [txId]);
-    await recalculateLoanPrincipalState(tx.loan_id);
-    res.json({ ok: true });
+app.delete('/api/transactions/:id', (_req, res) => {
+  res.status(405).json({ error: 'Receipts cannot be deleted. Reverse the receipt instead (a reason is required).' });
+});
+
+async function checkReversal(db: Db, txId: number) {
+  const row = (await db.query<TransactionRow>(`SELECT * FROM transactions WHERE id = $1`, [txId])).rows[0];
+  if (!row) throw new HttpError(404, 'Receipt not found');
+  if (row.reversed_at) throw new HttpError(409, `${row.receipt_no} was already reversed.`);
+  if (row.tx_type === 'DISBURSEMENT') {
+    throw new HttpError(400, 'The loan disbursement cannot be reversed. Use Edit loan to correct its amount or date.');
+  }
+  const loan = (await db.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [row.loan_id])).rows[0];
+  const live = (await db.query<TransactionRow>(
+    `SELECT * FROM transactions WHERE loan_id = $1 AND reversed_at = '' ORDER BY tx_date ASC, id ASC`,
+    [row.loan_id]
+  )).rows;
+  const remaining = live.filter((t) => t.id !== txId);
+  // Without this receipt the principal must never go below zero (e.g. a top-up later repayments used).
+  let running = 0;
+  for (const t of remaining) {
+    const p = Number(t.principal_component);
+    running = round2(running + (t.tx_type === 'DISBURSEMENT' || t.tx_type === 'TOP_UP' ? p : -p));
+    if (running < -0.009) {
+      throw new HttpError(400, `${row.receipt_no} cannot be reversed: the principal repayment on ${t.tx_date} depends on it. Reverse that repayment first.`);
+    }
+  }
+  return { row, loan, live, remaining };
+}
+
+function reversalPreview(c: Awaited<ReturnType<typeof checkReversal>>, today: Temporal.PlainDate) {
+  const pick = (m: ReturnType<typeof computeLoanMetrics>) => ({
+    status: m.status,
+    principal_outstanding: m.principal_outstanding,
+    accrued_interest_unpaid: m.accrued_interest_unpaid,
+    total_outstanding: m.total_outstanding,
+    total_interest_paid: m.total_interest_paid,
+    next_due_date: m.next_due_date,
+    next_due_amount: m.next_due_amount,
+  });
+  const before = computeLoanMetrics(c.loan, c.live, today, 7);
+  const state = settledState(c.loan, c.remaining, today);
+  const loanAfter: LoanRow = {
+    ...c.loan,
+    status: state.status,
+    closed_date: state.closed_date,
+    principal_outstanding: principalFromTransactions(c.remaining).owed,
+    principal_disbursed: principalFromTransactions(c.remaining).lent,
+  };
+  const after = computeLoanMetrics(loanAfter, c.remaining, today, 7);
+  return {
+    receipt_no: c.row.receipt_no,
+    tx_type: c.row.tx_type,
+    tx_date: c.row.tx_date,
+    total_amount: Number(c.row.total_amount),
+    interest_component: Number(c.row.interest_component),
+    principal_component: Number(c.row.principal_component),
+    loan_code: c.loan.loan_code,
+    before: pick(before),
+    after: pick(after),
+    reopens_loan: before.status === 'CLOSED' && after.status === 'ACTIVE',
+  };
+}
+
+/** Shows what reversing a receipt would change, without saving anything. */
+app.post('/api/transactions/:id/reverse-preview', async (req, res) => {
+  try {
+    const txId = positiveId(req.params.id);
+    if (!txId) throw new HttpError(404, 'Receipt not found');
+    const db = await getDb();
+    res.json(reversalPreview(await checkReversal(db, txId), getTodayPlainDate()));
   } catch (err) {
-    console.error('Delete transaction error:', err);
-    res.status(500).json({ error: 'Failed to delete transaction' });
+    sendError(res, err, 'Reverse preview error', 'Failed to preview the reversal');
+  }
+});
+
+/** Reverses a receipt. Needs a reason and confirm: true; otherwise 409 CONFIRM_REQUIRED with the preview. */
+app.post('/api/transactions/:id/reverse', async (req, res) => {
+  try {
+    const txId = positiveId(req.params.id);
+    if (!txId) throw new HttpError(404, 'Receipt not found');
+    const reason = text(req.body?.reason, 500);
+    if (!reason) throw new HttpError(400, 'Give a reason for reversing this receipt.');
+    const today = getTodayPlainDate();
+    const by = String((res.locals.user as { username?: string } | undefined)?.username || '');
+    const result = await writeTransaction(async (tx) => {
+      const c = await checkReversal(tx, txId);
+      const preview = reversalPreview(c, today);
+      if (req.body?.confirm !== true) {
+        throw new HttpError(409, 'Review the effect of this reversal and confirm.', { code: 'CONFIRM_REQUIRED', preview });
+      }
+      await tx.query(
+        `UPDATE transactions SET reversed_at = $1, reversed_by = $2, reversal_reason = $3 WHERE id = $4 AND reversed_at = ''`,
+        [new Date().toISOString(), by, reason, txId]
+      );
+      await recalculateLoanPrincipalState(tx, c.loan.id);
+      const row = (await tx.query(`SELECT * FROM transactions WHERE id = $1`, [txId])).rows[0];
+      const loan = (await tx.query<LoanRow>(`SELECT status, principal_outstanding FROM loans WHERE id = $1`, [c.loan.id])).rows[0];
+      return { transaction: row, loan_status: loan.status, preview };
+    });
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, 'Reverse receipt error', 'Failed to reverse the receipt');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Settlement: close a loan by paying all principal + interest up to the settlement day
+// (the running month charged by days). Unpaid interest can only be dropped by an explicit waiver.
+// ---------------------------------------------------------------------------
+
+async function settlementContext(db: Db, loanId: number, dateRaw: unknown, today: Temporal.PlainDate) {
+  const loan = (await db.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId])).rows[0];
+  if (!loan) throw new HttpError(404, 'Loan not found');
+  if (loan.status === 'CLOSED') throw new HttpError(409, `${loan.loan_code} is already closed.`);
+  const date = dateRaw === undefined || dateRaw === '' ? today : parseIsoDate(dateRaw);
+  if (!date) throw new HttpError(400, 'Settlement date must be a valid date (YYYY-MM-DD).');
+  if (Temporal.PlainDate.compare(date, today) > 0) throw new HttpError(400, `Settlement date cannot be in the future (today is ${today.toString()}).`);
+  if (date.toString() < loan.disbursement_date) throw new HttpError(400, `Settlement date cannot be before the loan date (${loan.disbursement_date}).`);
+  const txs = (await db.query<TransactionRow>(
+    `SELECT * FROM transactions WHERE loan_id = $1 AND reversed_at = '' ORDER BY tx_date ASC, id ASC`,
+    [loanId]
+  )).rows;
+  const last = txs[txs.length - 1]?.tx_date || loan.disbursement_date;
+  if (date.toString() < last) throw new HttpError(400, `Settlement date cannot be before the last receipt (${last}).`);
+  return { loan, txs, quote: settlementQuote(loan, txs, date.toString(), today) };
+}
+
+app.get('/api/loans/:id/settlement-quote', async (req, res) => {
+  try {
+    const loanId = positiveId(req.params.id);
+    if (!loanId) throw new HttpError(404, 'Loan not found');
+    const db = await getDb();
+    res.json((await settlementContext(db, loanId, req.query.date, getTodayPlainDate())).quote);
+  } catch (err) {
+    sendError(res, err, 'Settlement quote error', 'Failed to work out the settlement amount');
+  }
+});
+
+app.post('/api/loans/:id/settle', async (req, res) => {
+  try {
+    const loanId = positiveId(req.params.id);
+    if (!loanId) throw new HttpError(404, 'Loan not found');
+    const body = req.body ?? {};
+    const waive = parseAmount(body.waive_interest, 0);
+    const waiverReason = text(body.waiver_reason, 500);
+    const expectedTotal = body.expected_total === undefined ? null : parseAmount(body.expected_total, null);
+    const payment_mode = text(body.payment_mode, 40) || 'CASH';
+    const reference_no = text(body.reference_no, 200);
+    const notes = text(body.notes);
+    if (waive === null) throw new HttpError(400, 'Waived interest must be a valid amount.');
+    if (waive > 0 && !waiverReason) throw new HttpError(400, 'Give a reason for waiving interest.');
+    const today = getTodayPlainDate();
+
+    const result = await writeTransaction(async (tx) => {
+      const { loan, quote } = await settlementContext(tx, loanId, body.date, today);
+      if (waive > quote.interest_due + 0.009) {
+        throw new HttpError(400, `The waiver (${waive}) is more than the interest due (${quote.interest_due}).`);
+      }
+      const interestCollected = round2(quote.interest_due - waive);
+      const collected = round2(quote.principal + interestCollected);
+      if (expectedTotal !== null && Math.abs(expectedTotal - collected) > 0.009) {
+        throw new HttpError(409, 'The settlement amount has changed. Refresh the quote and try again.', { code: 'QUOTE_CHANGED', quote });
+      }
+      const insert = async (type: 'REPAYMENT' | 'WAIVER', interest: number, principal: number, note: string) => {
+        const receiptNo = await generateNextCode(tx, `RCP-${quote.date.slice(0, 4)}-`, 'transactions', 'receipt_no', 4, 1);
+        const r = await tx.query<{ id: number }>(
+          `INSERT INTO transactions (
+            receipt_no, loan_id, client_id, tx_type, tx_date,
+            total_amount, interest_component, principal_component,
+            payment_mode, reference_no, balance_principal_after, notes
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11) RETURNING id`,
+          [receiptNo, loanId, loan.client_id, type, quote.date, round2(interest + principal), interest, principal,
+            type === 'WAIVER' ? 'WAIVER' : payment_mode, type === 'WAIVER' ? '' : reference_no, note]
+        );
+        return r.rows[0].id;
+      };
+      const ids: number[] = [];
+      if (collected > 0) ids.push(await insert('REPAYMENT', interestCollected, quote.principal, notes || 'Full settlement'));
+      if (waive > 0) ids.push(await insert('WAIVER', waive, 0, `Interest waived at settlement — ${waiverReason}`));
+      if (ids.length === 0) throw new HttpError(400, 'Nothing to settle.');
+
+      await recalculateLoanPrincipalState(tx, loanId);
+      const after = (await tx.query<LoanRow>(`SELECT * FROM loans WHERE id = $1`, [loanId])).rows[0];
+      if (after.status !== 'CLOSED') {
+        // Should never happen: the quote covers everything. Roll back rather than leave a half-settled loan.
+        throw new Error(`Settlement of ${loan.loan_code} did not close the loan.`);
+      }
+      const receipts = (await tx.query(`SELECT * FROM transactions WHERE id = ANY($1::int[]) ORDER BY id`, [ids])).rows;
+      return { loan_code: loan.loan_code, status: after.status, closed_date: after.closed_date, quote, receipts };
+    });
+    res.status(201).json(result);
+  } catch (err) {
+    sendError(res, err, 'Settlement error', 'Failed to settle the loan');
   }
 });
 
@@ -1275,23 +1312,27 @@ app.get('/api/loans/:id/documents', async (req, res) => {
 });
 
 app.post('/api/loans/:id/documents', async (req, res) => {
+  let writtenAbs: string | null = null;
   try {
-    const loanId = Number(req.params.id);
-    const {
-      doc_category = 'PROMISSORY_NOTE',
-      title = '',
-      file_name = 'scan.jpg',
-      mime_type = 'image/jpeg',
-      data_base64 = '',
-      notes = '',
-    } = req.body;
+    const loanId = positiveId(req.params.id);
+    const body = req.body ?? {};
+    const doc_category = text(body.doc_category, 40) || 'PROMISSORY_NOTE';
+    const title = text(body.title, 200);
+    const file_name = text(body.file_name, 300) || 'scan.jpg';
+    const mime_type = text(body.mime_type, 100) || 'image/jpeg';
+    const data_base64 = body.data_base64;
+    const notes = text(body.notes);
 
+    if (!loanId) {
+      res.status(404).json({ error: 'Loan not found' });
+      return;
+    }
     if (!data_base64 || typeof data_base64 !== 'string') {
       res.status(400).json({ error: 'Scanned document file payload is required.' });
       return;
     }
 
-    const normalizedMime = String(mime_type).toLowerCase();
+    const normalizedMime = mime_type.toLowerCase();
     if (!ALLOWED_DOC_MIMES.has(normalizedMime)) {
       res.status(400).json({
         error: 'Unsupported file format. Please upload a PDF or image scan (JPG, PNG, WebP, HEIC).',
@@ -1321,59 +1362,54 @@ app.post('/api/loans/:id/documents', async (req, res) => {
     }
 
     const safeFileName = path
-      .basename(String(file_name || 'scan'))
+      .basename(file_name)
       .replace(/[^a-zA-Z0-9._-]/g, '_')
       .slice(-90);
     const safeLoanFolder = loan.loan_code.replace(/[^a-zA-Z0-9_-]/g, '_');
     const targetFolder = path.join(uploadsDir, safeLoanFolder);
     fs.mkdirSync(targetFolder, { recursive: true });
 
-    const storedName = `${Date.now()}_${safeFileName}`;
+    // Unique per upload, so two uploads never share (or overwrite) one file.
+    const storedName = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${safeFileName}`;
     const relPath = `${safeLoanFolder}/${storedName}`;
-    fs.writeFileSync(path.join(uploadsDir, relPath), fileBuffer);
+    writtenAbs = path.join(uploadsDir, relPath);
+    fs.writeFileSync(writtenAbs, fileBuffer, { flag: 'wx' });
 
-    const resolvedTitle = String(title || '').trim() || safeFileName;
+    const resolvedTitle = title || safeFileName;
     const inserted = await db.query<LoanDocumentRow>(
       `INSERT INTO loan_documents (
         loan_id, client_id, doc_category, title, file_name, mime_type, file_size, storage_rel_path, notes
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       RETURNING id, loan_id, client_id, doc_category, title, file_name, mime_type, file_size, notes, created_at`,
-      [
-        loanId,
-        loan.client_id,
-        String(doc_category || 'OTHER').toUpperCase(),
-        resolvedTitle,
-        safeFileName,
-        normalizedMime,
-        fileBuffer.byteLength,
-        relPath,
-        String(notes || '').trim(),
-      ]
+      [loanId, loan.client_id, doc_category.toUpperCase(), resolvedTitle, safeFileName, normalizedMime, fileBuffer.byteLength, relPath, notes]
     );
+    writtenAbs = null; // committed: keep the file
 
     res.status(201).json(inserted.rows[0]);
   } catch (err) {
-    console.error('Upload loan document error:', err);
-    res.status(500).json({ error: 'Failed to store scanned document' });
+    // The record was not saved: remove the file we just wrote so it does not become an orphan.
+    if (writtenAbs) {
+      try { fs.unlinkSync(writtenAbs); } catch { /* ignore */ }
+    }
+    sendError(res, err, 'Upload loan document error', 'Failed to store scanned document');
   }
 });
 
 app.get('/api/documents/:docId/file', async (req, res) => {
   try {
-    const docId = Number(req.params.docId);
+    const docId = positiveId(req.params.docId);
     const db = await getDb();
-    const docRes = await db.query<LoanDocumentRow>(
-      `SELECT * FROM loan_documents WHERE id = $1`,
-      [docId]
-    );
+    const docRes = docId
+      ? await db.query<LoanDocumentRow>(`SELECT * FROM loan_documents WHERE id = $1`, [docId])
+      : { rows: [] as LoanDocumentRow[] };
     if (docRes.rows.length === 0 || !docRes.rows[0].storage_rel_path) {
       res.status(404).json({ error: 'Scanned document not found' });
       return;
     }
 
     const doc = docRes.rows[0];
-    const absPath = path.resolve(uploadsDir, doc.storage_rel_path!);
-    if (!absPath.startsWith(uploadsDir) || !fs.existsSync(absPath)) {
+    const absPath = resolveUploadPath(doc.storage_rel_path);
+    if (!absPath || !fs.existsSync(absPath)) {
       res.status(404).json({ error: 'Document file missing on disk' });
       return;
     }
@@ -1388,63 +1424,52 @@ app.get('/api/documents/:docId/file', async (req, res) => {
       'Content-Security-Policy',
       "default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; sandbox"
     );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     fs.createReadStream(absPath).pipe(res);
   } catch (err) {
-    console.error('Stream document error:', err);
-    res.status(500).json({ error: 'Failed to stream scanned document' });
+    sendError(res, err, 'Stream document error', 'Failed to stream scanned document');
   }
 });
 
 app.delete('/api/documents/:docId', async (req, res) => {
   try {
-    const docId = Number(req.params.docId);
-    const db = await getDb();
-    const docRes = await db.query<LoanDocumentRow>(
-      `SELECT * FROM loan_documents WHERE id = $1`,
-      [docId]
-    );
-    if (docRes.rows.length === 0) {
+    const docId = positiveId(req.params.docId);
+    if (!docId) {
       res.status(404).json({ error: 'Document not found' });
       return;
     }
-
-    const rel = docRes.rows[0].storage_rel_path;
-    if (rel) {
-      const absPath = path.resolve(uploadsDir, rel);
-      if (absPath.startsWith(uploadsDir) && fs.existsSync(absPath)) {
-        fs.unlinkSync(absPath);
-      }
-    }
-
-    await db.query(`DELETE FROM loan_documents WHERE id = $1`, [docId]);
+    const rel = await writeTransaction(async (tx) => {
+      const docRes = await tx.query<LoanDocumentRow>(`SELECT storage_rel_path FROM loan_documents WHERE id = $1`, [docId]);
+      if (docRes.rows.length === 0) throw new HttpError(404, 'Document not found');
+      await tx.query(`DELETE FROM loan_documents WHERE id = $1`, [docId]);
+      return docRes.rows[0].storage_rel_path;
+    });
+    // Only removes the file if no other document record still points to it.
+    await removeUnreferencedFiles([rel]);
     res.json({ ok: true });
   } catch (err) {
-    console.error('Delete document error:', err);
-    res.status(500).json({ error: 'Failed to delete scanned document' });
+    sendError(res, err, 'Delete document error', 'Failed to delete scanned document');
   }
 });
 
 app.delete('/api/loans/:id', async (req, res) => {
   try {
-    const loanId = Number(req.params.id);
-    const db = await getDb();
-    const docsRes = await db.query<LoanDocumentRow>(
-      `SELECT storage_rel_path FROM loan_documents WHERE loan_id = $1`,
-      [loanId]
-    );
-    for (const d of docsRes.rows) {
-      if (d.storage_rel_path) {
-        const abs = path.resolve(uploadsDir, d.storage_rel_path);
-        if (abs.startsWith(uploadsDir) && fs.existsSync(abs)) {
-          fs.unlinkSync(abs);
-        }
-      }
+    const loanId = positiveId(req.params.id);
+    if (!loanId) {
+      res.status(404).json({ error: 'Loan not found' });
+      return;
     }
-    await db.query(`DELETE FROM loans WHERE id = $1`, [loanId]);
+    const paths = await writeTransaction(async (tx) => {
+      const exists = await tx.query(`SELECT 1 FROM loans WHERE id = $1`, [loanId]);
+      if (exists.rows.length === 0) throw new HttpError(404, 'Loan not found');
+      const docs = await tx.query<LoanDocumentRow>(`SELECT storage_rel_path FROM loan_documents WHERE loan_id = $1`, [loanId]);
+      await tx.query(`DELETE FROM loans WHERE id = $1`, [loanId]);
+      return docs.rows.map((d) => d.storage_rel_path);
+    });
+    await removeUnreferencedFiles(paths);
     res.json({ ok: true });
   } catch (err) {
-    console.error('Delete loan error:', err);
-    res.status(500).json({ error: 'Failed to delete loan' });
+    sendError(res, err, 'Delete loan error', 'Failed to delete loan');
   }
 });
 
@@ -1510,17 +1535,6 @@ app.put('/api/settings', async (req, res) => {
       'currency_symbol',
       'currency_code',
       'upcoming_reminder_days',
-      'cibil_min_unsecured',
-      'unsecured_limit_excellent',
-      'unsecured_limit_good',
-      'unsecured_limit_fair',
-      'property_ltv_excellent',
-      'property_ltv_good',
-      'property_ltv_fair',
-      'property_ltv_subprime',
-      'other_collateral_ltv_bonus',
-      'cibil_live_api_url',
-      'cibil_live_api_key',
     ];
     for (const k of allowedKeys) {
       if (typeof updates[k] === 'string') {
@@ -1558,6 +1572,19 @@ app.post('/api/admin/clear-all', async (_req, res) => {
     console.error('Clear portfolio error:', err);
     res.status(500).json({ error: 'Failed to clear portfolio data' });
   }
+});
+
+// Body-parser errors: answer in JSON so the app can show a clear message.
+app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err?.type === 'entity.too.large') {
+    res.status(413).json({ error: 'The upload is too large. Each file must be 25 MB or smaller.' });
+    return;
+  }
+  if (err?.type === 'entity.parse.failed') {
+    res.status(400).json({ error: 'The request body is not valid JSON.' });
+    return;
+  }
+  next(err);
 });
 
 // Serve built web/PWA bundle in single-port mode if present

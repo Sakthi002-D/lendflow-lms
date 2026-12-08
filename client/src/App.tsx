@@ -3084,7 +3084,7 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
             ? `${scheduleLoan.client_name} • ${scheduleLoan.monthly_interest_rate}%/mo (${scheduleLoan.interest_type})`
             : undefined
         }
-        maxWidthClass="max-w-2xl"
+        maxWidthClass="max-w-6xl"
       >
         {scheduleLoan && (
           <div className="space-y-4">
@@ -3123,26 +3123,38 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
               </div>
             </div>
 
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {scheduleLoan.interest_type === 'FIXED'
+                ? 'Fixed: each month is charged on all money lent (original + top-ups). Principal repayments do not reduce it.'
+                : 'Reducing: each month is charged on the principal owed at its start. A repayment lowers interest from the next month (from that month if paid on the due date).'}
+            </p>
+
             <div className="table-wrapper border border-slate-200 dark:border-slate-800">
               <table
                 className="lf-table"
                 style={
                   {
-                    '--label-2': '"Due Date"',
-                    '--label-3': '"Basis Principal"',
+                    '--label-2': '"Period"',
+                    '--label-3': '"Opening principal"',
                     '--label-4': '"Interest"',
-                    '--label-5': '"Unpaid"',
-                    '--label-6': '"Status"',
+                    '--label-5': '"Paid"',
+                    '--label-6': '"Unpaid"',
+                    '--label-7': '"Principal repaid / top-up"',
+                    '--label-8': '"Closing principal"',
+                    '--label-9': '"Status"',
                   } as React.CSSProperties
                 }
               >
                 <thead>
                   <tr>
-                    <th>Cycle</th>
-                    <th>Due Date</th>
-                    <th>Basis Principal</th>
+                    <th>Month</th>
+                    <th>Period</th>
+                    <th>Opening principal</th>
                     <th>Interest</th>
+                    <th>Paid</th>
                     <th>Unpaid</th>
+                    <th>Principal repaid / top-up</th>
+                    <th>Closing principal</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -3150,18 +3162,43 @@ const LendFlowApp: React.FC<{ username: string; onLogout: () => void }> = ({ use
                   {scheduleLoan.cycles.map((c) => (
                     <tr key={c.cycle_no}>
                       <th>Month #{c.cycle_no}</th>
-                      <td className="text-xs whitespace-nowrap">{formatPlainDate(c.due_date)}</td>
-                      <td>{formatMoney(c.principal_basis, currency)}</td>
-                      <td className="font-semibold">
-                        {formatMoney(c.interest_amount, currency)}
-                        {c.pro_rata && (
+                      <td className="text-xs">
+                        <span className="whitespace-nowrap">{formatPlainDate(c.period_start)}</span>
+                        {' → '}
+                        <span className="whitespace-nowrap font-semibold">{formatPlainDate(c.due_date)}</span>
+                      </td>
+                      <td className="tabular-nums">
+                        {c.opening_principal !== undefined ? formatMoney(c.opening_principal, currency) : '—'}
+                      </td>
+                      <td>
+                        <div>
+                          <div className="font-semibold tabular-nums">{formatMoney(c.interest_amount, currency)}</div>
                           <div className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                            by days: {c.period_days}/{c.month_days}
+                            {formatMoney(c.principal_basis, currency)} × {scheduleLoan.monthly_interest_rate}%
+                            {c.pro_rata && <> × {c.period_days}/{c.month_days} days</>}
+                          </div>
+                        </div>
+                      </td>
+                      <td className={`tabular-nums ${c.paid_amount > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400'}`}>
+                        {formatMoney(c.paid_amount, currency)}
+                      </td>
+                      <td className={`tabular-nums ${c.unpaid_amount > 0 ? 'font-bold text-red-600' : 'text-slate-400'}`}>
+                        {formatMoney(c.unpaid_amount, currency)}
+                      </td>
+                      <td className="text-xs tabular-nums">
+                        {!c.principal_repaid && !c.top_up ? (
+                          <span className="text-slate-400">—</span>
+                        ) : (
+                          <div>
+                            {c.principal_repaid ? (
+                              <div className="text-emerald-700 dark:text-emerald-400">− {formatMoney(c.principal_repaid, currency)} repaid</div>
+                            ) : null}
+                            {c.top_up ? <div className="text-sky-700 dark:text-sky-400">+ {formatMoney(c.top_up, currency)} top-up</div> : null}
                           </div>
                         )}
                       </td>
-                      <td className={c.unpaid_amount > 0 ? 'font-bold text-red-600' : 'text-slate-400'}>
-                        {formatMoney(c.unpaid_amount, currency)}
+                      <td className="tabular-nums font-semibold">
+                        {c.closing_principal !== undefined ? formatMoney(c.closing_principal, currency) : '—'}
                       </td>
                       <td>
                         <span

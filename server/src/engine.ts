@@ -63,6 +63,12 @@ export interface InterestCycle {
   month_days: number;
   /** True when interest is charged for part of a month (period_days / month_days). */
   pro_rata: boolean;
+  /** Display only (does not affect interest): principal owed at the period start and at its due date,
+   *  and principal repaid / topped up inside the period (after the start, up to and including the due date). */
+  opening_principal: number;
+  principal_repaid: number;
+  top_up: number;
+  closing_principal: number;
   paid_amount: number;
   unpaid_amount: number;
   status: 'PAID' | 'OVERDUE' | 'DUE_TODAY' | 'UPCOMING';
@@ -210,6 +216,25 @@ export function findPayoffDate(sortedTxs: TransactionRow[]): string | null {
 
 /** Receipts that still count (reversed ones stay on record but are ignored). */
 export const liveTransactions = (txs: TransactionRow[]) => txs.filter((t) => !t.reversed_at);
+
+/** Schedule display: principal owed at both ends of a period and what moved inside it. Not used for interest. */
+function periodMovements(loan: LoanRow, txs: TransactionRow[], startIso: string, endIso: string) {
+  let repaid = 0;
+  let topUp = 0;
+  for (const tx of txs) {
+    if (tx.tx_date > startIso && tx.tx_date <= endIso) {
+      const p = Number(tx.principal_component);
+      if (tx.tx_type === 'REPAYMENT' || tx.tx_type === 'WAIVER') repaid = round2(repaid + p);
+      else if (tx.tx_type === 'TOP_UP') topUp = round2(topUp + p);
+    }
+  }
+  return {
+    opening_principal: getPrincipalAtDate(loan, txs, startIso).reducingPrincipal,
+    principal_repaid: repaid,
+    top_up: topUp,
+    closing_principal: getPrincipalAtDate(loan, txs, endIso).reducingPrincipal,
+  };
+}
 
 function getPrincipalAtDate(
   loan: LoanRow,
@@ -398,6 +423,7 @@ export function computeLoanMetrics(
       period_days: rc.period_days,
       month_days: rc.month_days,
       pro_rata: rc.pro_rata,
+      ...periodMovements(loan, sortedTxs, rc.period_start, rc.due_date.toString()),
       paid_amount: paidForCycle,
       unpaid_amount: unpaidForCycle,
       status,

@@ -136,6 +136,11 @@ export interface InterestCycle {
   period_days?: number;
   month_days?: number;
   pro_rata?: boolean;
+  /** Principal owed at the period start / due date, and principal repaid or topped up within the period. */
+  opening_principal?: number;
+  principal_repaid?: number;
+  top_up?: number;
+  closing_principal?: number;
   paid_amount: number;
   unpaid_amount: number;
   status: 'PAID' | 'OVERDUE' | 'DUE_TODAY' | 'UPCOMING';
